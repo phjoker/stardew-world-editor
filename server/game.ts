@@ -95,7 +95,7 @@ export function runState() {
   if (run.mode === 'snapshot' && run.state !== 'ended') try { const [a, b] = readFileSync(path.join(playDir, 'out/progress.txt'), 'utf8').split(' ').map(Number); progress = b ? `${Math.round(a / b * 100)}%` : ''; } catch { /* not started reading yet */ }
   return { mode: run.mode, project: run.project, state: run.state, error: run.error, problems: run.problems.slice(-40), skipped: run.skipped, log: run.log.slice(-200), progress };
 }
-export function stop() { if (run && alive()) { run.stopped = true; run.child?.kill(); setTimeout(() => { if (alive()) run!.child?.kill('SIGKILL'); }, 4000).unref(); } }
+export function stop() { if (!run || !alive()) return; const r = run; r.stopped = true; r.child?.kill(); setTimeout(() => { if (r.state === 'starting' || r.state === 'ready') r.child?.kill('SIGKILL'); }, 4000).unref(); } // only ever this game, not one started since
 
 const copy = (from: string, to: string) => cp(from, to, { recursive: true, dereference: true, mode: constants.COPYFILE_FICLONE });
 /** Builds the helper mod once for each version of the game and of the helper itself. */

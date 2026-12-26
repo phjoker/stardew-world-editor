@@ -5,11 +5,11 @@ import path from 'node:path';
 import { exportProject } from '../shared/exporter.ts';
 import type { Project } from '../shared/model.ts';
 import { MOD } from '../shared/model.ts';
-import { needsCode } from '../shared/blueprints.ts';
+import { hasOwnCode, needsCode } from '../shared/blueprints.ts';
 import { appHandler } from './app.ts';
-import { NOTICE, buildCode, codeId, sources } from './build.ts';
+import { NOTICE, buildCode, sources } from './build.ts';
 import { modFolders, play, readModdedGame, refresh, runState, status, stop, type PlayOptions } from './game.ts';
-import { Conflict, backup, binProject, cache, checkMap, checkPng, checkProject, checkRev, duplicate, exportSource, importProject, libFile, libOf, listBackups, listProjects, loadProject, mapFile, newProject, openProject, parse, projectDir, projectFiles, removeMod, restore, saveProject, sheetLibrary, stampOf, textureFile, write, writeMod, type Lib } from './store.ts';
+import { Conflict, backup, binProject, cache, checkFree, checkMap, checkPng, checkProject, checkRev, duplicate, exportSource, importProject, libFile, libOf, listBackups, listProjects, loadProject, mapFile, newProject, openProject, parse, projectDir, projectFiles, removeMod, removeOld, restore, saveProject, sharers, sheetLibrary, stampOf, textureFile, write, writeMod, type Lib } from './store.ts';
 import { unzip, zip } from './zip.ts';
 // @ts-expect-error plain JS module
 import { cacheIsCurrent, runImport } from '../scripts/import.mjs';
@@ -47,14 +47,17 @@ const zipFile = (p: Project) => path.join(projectDir(p.id), 'export', `${fileNam
 /** One build at a time, so two requests never write to the same folder. */
 let building: Promise<unknown> = Promise.resolve();
 const queue = <T>(work: () => Promise<T>) => { const next = building.catch(() => {}).then(work); building = next; return next; };
+/** C# can do anything on a computer, so code that came in a file is only built once the user has agreed to it. */
+function checkCode(p: Project) { if (p.unchecked && hasOwnCode(p)) throw new Problem(403, 'This mod came from a file and has its own C# in it, which could do anything on your computer. Read it under Blueprints, then allow it at the top of the window.'); }
 /** Turns a project into finished mod folders, in its own export folder or one of the game's. */
 async function make(p: Project, target?: string) {
-  const r = exportProject(p, exportSource(p)), code = needsCode(p) ? await buildCode(p, r.keyOf) : null, out = path.join(projectDir(p.id), 'export'), name = fileName(p.name);
-  const mods = [{ name: `[CP] ${name}`, uid: p.uniqueId, files: r.changes || !code ? r.files : null }, { name: `[SMAPI] ${name}`, uid: codeId(p), files: code && { ...code, ...r.codeFiles } }], packed: Record<string, string | Uint8Array> = {};
+  checkCode(p); const r = exportProject(p, exportSource(p)), code = needsCode(p) ? await buildCode(p, r.keyOf) : null, out = path.join(projectDir(p.id), 'export'), name = fileName(p.name), base = target ?? out, ids = [p.uniqueId, ...p.formerIds ?? []], both = [...ids, ...ids.map(i => `${i}.Code`)];
+  const mods = [{ name: `[CP] ${name}`, files: r.changes || !code ? r.files : null }, { name: `[SMAPI] ${name}`, files: code && { ...code, ...r.codeFiles } }], packed: Record<string, string | Uint8Array> = {};
   // with only blueprints in it, there is nothing for Content Patcher to do
-  for (const m of mods) { const dir = path.join(target ?? out, m.name); if (!m.files) { removeMod(dir, m.uid); continue; } writeMod(dir, m.uid, m.files); for (const [f, body] of Object.entries(m.files)) packed[`${name}/${m.name}/${f}`] = body; }
-  write(zipFile(p), zip(packed));
-  return { dir: target ?? out, mods: mods.filter(m => m.files).map(m => m.name), files: Object.keys(packed), warnings: r.warnings, content: r.files['content.json'] as string, zip: path.basename(zipFile(p)), needs: ['SMAPI', ...(mods[0].files ? ['Content Patcher'] : []), ...r.needs], code: code ? sources(p, r.keyOf) : null, notice: code ? NOTICE : null };
+  for (const m of mods) if (m.files) checkFree(path.join(base, m.name), both); removeOld(base, mods.map(m => m.name), both);
+  for (const m of mods) { const dir = path.join(base, m.name); if (!m.files) { removeMod(dir, ...both); continue; } writeMod(dir, both, m.files); for (const [f, body] of Object.entries(m.files)) packed[`${name}/${m.name}/${f}`] = body; }
+  write(zipFile(p), zip(packed)); const twins = sharers(p); if (twins.length) r.warnings.push(`${twins.map(n => `"${n}"`).join(' and ')} ${twins.length > 1 ? 'have' : 'has'} the same unique ID as this mod, and the game loads only one of them. Give one a new ID under Mod details.`);
+  return { dir: base, mods: mods.filter(m => m.files).map(m => m.name), files: Object.keys(packed), warnings: r.warnings, content: r.files['content.json'] as string, zip: path.basename(zipFile(p)), needs: ['SMAPI', ...(mods[0].files ? ['Content Patcher'] : []), ...r.needs], code: code ? sources(p, r.keyOf) : null, notice: code ? NOTICE : null };
 }
 const forPlay = (m: Awaited<ReturnType<typeof make>>) => ({ dir: m.dir, packs: m.mods, code: m.code ? m.code['Blueprints.cs'] + m.code['Enemies.cs'] : '' });
 
@@ -80,7 +83,7 @@ const routes: Record<string, Route> = {
   'POST projects/:id/restore': async (req, [id]) => { restore(id, String((await readJson<{ backup: string }>(req, 1e4)).backup)); return { ok: true }; },
   'PUT projects/:id/maps/:asset': async (req, [id, asset], url) => { checkRev(id, url.searchParams.get('rev')); const d = checkMap(await readJson(req)); write(mapFile(id, asset), JSON.stringify(d)); return { ok: true }; },
   'PUT projects/:id/textures/:asset': async (req, [id, asset], url) => { checkRev(id, url.searchParams.get('rev')); const b = await readBody(req, 64e6); checkPng(b); write(textureFile(id, asset), b); return { ok: true }; },
-  'POST projects/:id/build': async (_r, [id]) => { await queue(() => buildCode(loadProject(id))); return { ok: true }; },
+  'POST projects/:id/build': async (_r, [id]) => { const p = loadProject(id); checkCode(p); await queue(() => buildCode(p)); return { ok: true }; },
   'GET projects/:id/targets': () => modFolders().map(f => f.path),
   'POST projects/:id/export': async (req, [id]) => { const { target } = await readJson<{ target?: string }>(req, 1e4); if (target && !modFolders().some(f => f.path === target)) throw new Error("That is not one of the game's mod folders."); return queue(() => make(loadProject(id), target)); },
   'POST projects/:id/play': async (req, [id]) => { const p = loadProject(id), o = parse<PlayOptions>(JSON.stringify(await readJson(req, 1e5)).replaceAll(MOD, p.uniqueId)); return queue(async () => { const m = await make(p); await play(id, p.uniqueId, forPlay(m), o); return { warnings: m.warnings }; }); },
@@ -93,6 +96,12 @@ function route(method: string, parts: string[]) {
   throw new Problem(known ? 405 : 404, 'Unknown request');
 }
 
+/** Says what a disk problem means for the person using the editor. */
+function inWords(e: Error & { code?: unknown; path?: string }) {
+  const f = e.path ? `"${path.basename(e.path)}"` : 'a file';
+  if (/^(EBUSY|EPERM|EACCES)$/.test(String(e.code))) return `The editor wasn't allowed to change ${f}. If the game or another program is using it, close that and try again.`;
+  return e.code === 'ENOSPC' ? 'The disk is full, so that could not be saved. Make some room and try again.' : e.message;
+}
 const hosts = new Set([`localhost:${port}`, `127.0.0.1:${port}`]), origins = new Set([...hosts].map(h => `http://${h}`));
 const server = http.createServer(async (req, res) => {
   for (const [k, v] of Object.entries(HEADERS)) res.setHeader(k, v);
@@ -123,7 +132,7 @@ const server = http.createServer(async (req, res) => {
     if (!read) return send(405, { error: 'Unknown request' });
     app(req, res, file, url);
   } catch (e) {
-    const x = e as Error & { code?: unknown }; send(x instanceof Conflict ? 409 : x instanceof Problem ? x.code : 400, { error: x.message });
+    const x = e as Error & { code?: unknown }; send(x instanceof Conflict ? 409 : x instanceof Problem ? x.code : 400, { error: inWords(x) });
     if (!req.complete) { res.once('finish', () => req.destroy()); }
   }
 });

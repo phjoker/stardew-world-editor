@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { JsonObject } from '../shared/model.ts';
 import { MOD, norm, slug } from '../shared/model.ts';
 import { MONSTERS, TINTS } from '../shared/monsters.ts';
-import { ITEM_TABLES, S, getImage, itemInfo, mapTitle, mapOf, revertTexture, setList, textureExists, addTexture, changed, entry, icon, keys, label, loadData, newCanvas, notify, original, setEntry, text, toast, together, useStore } from './store.ts';
+import { ITEM_TABLES, S, getImage, itemInfo, mapTitle, mapOf, dropTexture, freeTexture, idTaken, setList, textureExists, addTexture, changed, entry, icon, keys, label, loadData, newCanvas, notify, original, setEntry, text, toast, together, useStore } from './store.ts';
 import { Fields, ItemOptions, JsonBox, blank } from './forms.tsx';
 import { Dialog, IconPic, Search } from './ui.tsx';
 
@@ -54,7 +54,7 @@ export function DataView() {
       <div className="scroll">{!ready && <p className="note">Loading…</p>}{list.slice(0, 400).map(k => { const ic = icon(asset, k); return <button key={k} className={'row' + (k === key ? ' on' : '')} onClick={() => open(asset, k)}>{ic && <IconPic icon={ic} size={28} />}<span>{label(asset, k)}</span>{changed(asset, k) && <i className="dot" />}</button>; })}{list.length > 400 && <p className="note">Showing the first 400. Search to narrow this down.</p>}{ready && !list.length && <p className="note">Nothing matches.</p>}</div></nav>
     <main className="sheetpane">{key == null || val === undefined ? <div className="empty">Choose something on the left to edit it.</div> : <div className="form" key={asset + key}>
       <header>{icon(asset, key) && <IconPic icon={icon(asset, key)} size={64} />}<div><h2>{label(asset, key)}</h2><small>{key.replaceAll(MOD, S.project!.uniqueId)}</small></div>
-        {changed(asset, key) && <button className="danger" onClick={() => { setEntry(asset, key, undefined); if (isNew) { if (S.project!.monsters?.[key]) { const { [key]: _, ...rest } = S.project!.monsters; setList('monsters', rest, 'data'); setList('placed', S.project!.placed?.filter(t => t.ref !== key), 'data'); revertTexture(`Characters/Monsters/${key}`); } open(asset); } }}>{isNew ? 'Delete' : 'Put the original back'}</button>}
+        {changed(asset, key) && <button className="danger" onClick={() => { together('data', () => { if (isNew) unshelve(asset, key); setEntry(asset, key, undefined); if (isNew && S.project!.monsters?.[key]) { const { [key]: _, ...rest } = S.project!.monsters; setList('monsters', rest, 'data'); setList('placed', S.project!.placed?.filter(t => t.ref !== key), 'data'); dropTexture(`Characters/Monsters/${key}`); } }); if (isNew) open(asset); }}>{isNew ? 'Delete' : 'Put the original back'}</button>}
         {(() => { const i = icon(asset, key); return i && <button onClick={() => { S.art = { asset: i.texture.split('#')[0], focus: { x: i.x, y: i.y, w: i.w, h: i.h } }; S.view = 'art'; notify(); }}>Draw picture</button>; })()}</header>
       <Editor asset={asset} k={key} type={type} first={table?.[2]} /></div>}</main>
     {make === 'new' && <MakeFrom asset={asset} close={() => setMake(null)} />}
@@ -62,6 +62,11 @@ export function DataView() {
   </div>;
 }
 
+/** Takes something that is about to go off every shop's shelves, so players never find an "Error Item" there. */
+function unshelve(asset: string, key: string) {
+  const kind = ITEM_TABLES.find(([, a]) => a === asset)?.[0]; if (!kind) return; const ids = [`(${kind})${key}`, ...(kind === 'O' ? [key] : [])];
+  for (const [shop, v] of Object.entries(S.project!.data['Data/Shops'] ?? {})) { const items = (v as JsonObject | null)?.Items as JsonObject[] | undefined, left = items?.filter(i => !ids.includes(i.ItemId as string)); if (left && left.length < items!.length) setEntry('Data/Shops', shop, { ...(v as JsonObject), Items: left }); }
+}
 export function Editor({ asset, k, type, first }: { asset: string; k: string; type: string; first?: string[] }) {
   const v = entry(asset, k);
   if (typeof v === 'string') {
@@ -87,19 +92,19 @@ function starter(kind: 'item' | 'seeds' | 'crop') {
 function Make({ kind, asset, from, close }: { kind: 'item' | 'crop' | 'copy'; asset: string; from: string | null; close: () => void }) {
   const [name, setName] = useState(''), [price, setPrice] = useState(50), [shop, setShop] = useState('SeedShop'), [season, setSeason] = useState('Spring'), [days, setDays] = useState(6), id = `${MOD}_${slug(name)}`;
   useEffect(() => { void loadData('Data/Shops'); void loadData('Data/Crops'); }, []);
-  const taken = [id, id + 'Seeds'].some(k => entry(asset, k) !== undefined || (kind !== 'copy' && entry('Data/Objects', k) !== undefined));
+  const taken = [id, id + 'Seeds'].some(k => idTaken(asset, k) || (kind !== 'copy' && idTaken('Data/Objects', k)));
   const item = (n: string, extra: JsonObject): JsonObject => ({ ...(blank('ObjectData') as JsonObject), Name: n, DisplayName: n, Description: 'Something new.', Type: 'Basic', ...extra });
   const sell = (itemId: string, cost: number, condition: string | null) => { if (!shop) return; const s = structuredClone(entry('Data/Shops', shop)) as JsonObject; s.Items = [...(s.Items as JsonObject[]), { ...(blank('ShopItemData') as JsonObject), Id: itemId, ItemId: `(O)${itemId}`, Price: cost, Condition: condition }]; setEntry('Data/Shops', shop, s); };
   function create() {
-    const n = name.trim(), pic = (s: string) => `Mods/${MOD}/${slug(name)}${s}`; let open = id;
+    const n = name.trim(), art = (s: string, c: HTMLCanvasElement) => { const t = freeTexture(`Mods/${MOD}/${slug(name)}${s}`); addTexture(t, c); return t; }; let open = id;
     if (kind === 'copy') { const c = structuredClone(entry(asset, from!))!; if (c && typeof c === 'object' && !Array.isArray(c)) { if ('Name' in c) c.Name = n; if ('DisplayName' in c) c.DisplayName = n; } setEntry(asset, id, c); }
-    else if (kind === 'item') { addTexture(pic(''), starter('item')); setEntry('Data/Objects', id, item(n, { Price: price, Texture: pic('') })); sell(id, price * 2, null); }
+    else if (kind === 'item') { setEntry('Data/Objects', id, item(n, { Price: price, Texture: art('', starter('item')) })); sell(id, price * 2, null); }
     else {
-      addTexture(pic(''), starter('item')); addTexture(pic('Seeds'), starter('seeds')); addTexture(pic('Crop'), starter('crop')); open = id + 'Seeds';
-      setEntry('Data/Objects', id, item(n, { Price: price, Category: -75, Edibility: 15, Texture: pic('') }));
-      setEntry('Data/Objects', open, item(`${n} Seeds`, { Type: 'Seeds', Category: -74, Price: Math.ceil(price / 4), Texture: pic('Seeds'), Description: `Plant these in ${season.toLowerCase()}. Takes ${days} days to mature.` }));
+      const [fruit, seeds, plant] = [art('', starter('item')), art('Seeds', starter('seeds')), art('Crop', starter('crop'))]; open = id + 'Seeds';
+      setEntry('Data/Objects', id, item(n, { Price: price, Category: -75, Edibility: 15, Texture: fruit }));
+      setEntry('Data/Objects', open, item(`${n} Seeds`, { Type: 'Seeds', Category: -74, Price: Math.ceil(price / 4), Texture: seeds, Description: `Plant these in ${season.toLowerCase()}. Takes ${days} days to mature.` }));
       const phases = [0, 1, 2, 3].map(i => Math.floor(days / 4) + (i < days % 4 ? 1 : 0)).filter(Boolean);
-      setEntry('Data/Crops', open, { ...(blank('CropData') as JsonObject), Seasons: [season], DaysInPhase: phases, HarvestItemId: id, Texture: pic('Crop'), SpriteIndex: 0 });
+      setEntry('Data/Crops', open, { ...(blank('CropData') as JsonObject), Seasons: [season], DaysInPhase: phases, HarvestItemId: id, Texture: plant, SpriteIndex: 0 });
       sell(open, Math.ceil(price / 2), `SEASON ${season}`);
     }
     S.dataKey = open; close(); toast(`${n} added. Use Draw picture to give it your own look.`); notify();
@@ -131,10 +136,10 @@ function MakeFrom({ asset, close }: { asset: string; close: () => void }) {
   useEffect(() => { for (const a of ['Data/Shops', 'Data/Objects', 'Data/Locations', 'Strings/FarmAnimals', 'Strings/Buildings']) void loadData(a); }, []);
   // ask for the pictures early, so they are ready to copy
   const pic = (fish || tree) ? icon('Data/Objects', from) : icon(asset, from), src = tree ? 'TileSheets/fruitTrees' : pic?.texture, ready = letter || !src || !!getImage(src) && (!pic || !!getImage(pic.texture));
-  const taken = entry(asset, id) !== undefined || ((fish || tree) && entry('Data/Objects', id) !== undefined), options = enemy ? Object.keys(MONSTERS) : keys(asset).filter(k => original(asset)?.[k] !== undefined);
+  const taken = idTaken(asset, id) || ((fish || tree) && idTaken('Data/Objects', id)) || (tree && idTaken('Data/Objects', `${id}Sapling`)), options = enemy ? Object.keys(MONSTERS) : keys(asset).filter(k => original(asset)?.[k] !== undefined);
   function create() {
-    const n = name.trim(), clean = n.replace(/\//g, ''), tex = `Mods/${MOD}/${slug(name)}`; let open = id;
-    const copy = structuredClone(entry(asset, from)) ?? '', object = (key: string, like: string, extra: JsonObject) => { const o = structuredClone(entry('Data/Objects', like)) as JsonObject, i = icon('Data/Objects', like)!, t = `Mods/${MOD}/${key.slice(MOD.length + 1)}`; addTexture(t, crop(i.texture, i.x, i.y, i.w, i.h), true); setEntry('Data/Objects', key, { ...o, Texture: t, SpriteIndex: 0, ...extra }); };
+    const n = name.trim(), clean = n.replace(/\//g, ''), tex = freeTexture(`Mods/${MOD}/${slug(name)}`); let open = id;
+    const copy = structuredClone(entry(asset, from)) ?? '', object = (key: string, like: string, extra: JsonObject) => { const o = structuredClone(entry('Data/Objects', like)) as JsonObject, i = icon('Data/Objects', like)!, t = freeTexture(`Mods/${MOD}/${key.slice(MOD.length + 1)}`); addTexture(t, crop(i.texture, i.x, i.y, i.w, i.h), true); setEntry('Data/Objects', key, { ...o, Texture: t, SpriteIndex: 0, ...extra }); };
     if (letter) setEntry(asset, id, `${body.replace(/\n/g, '^')}${gift ? ` %item id ${/^\(/.test(gift) ? gift : `(O)${gift}`} 1 %%` : ''}[#]${clean}`);
     else if (enemy) {
       const p = (copy as string).split('/'), t = textureExists(`Characters/Monsters/${from}`) ? `Characters/Monsters/${from}` : 'Characters/Monsters/Green Slime', look = TINTS[from] ? `${t}${TINTS[from]}` : t, i = getImage(look)!; p[14] = clean; addTexture(`Characters/Monsters/${id}`, crop(look, 0, 0, i.width, i.height), true);
@@ -145,8 +150,8 @@ function MakeFrom({ asset, close }: { asset: string; close: () => void }) {
     } else if (tree) {
       const fruit = id, data = copy as JsonObject, old = ((data.Fruit as JsonObject[])[0].ItemId as string).replace('(O)', ''); open = `${id}Sapling`;
       object(fruit, old, { Name: n, DisplayName: n, Description: 'A new kind of fruit.' }); object(open, from, { Name: `${n} Sapling`, DisplayName: `${n} Sapling`, Description: `Takes 28 days to grow into a ${n} tree.` });
-      const row = (data.TextureSpriteRow as number) ?? 0; addTexture(`${tex}Tree`, crop('TileSheets/fruitTrees', 0, row * 80, 432, 80), true);
-      setEntry(asset, open, { ...data, DisplayName: n, Texture: `${tex}Tree`, TextureSpriteRow: 0, Fruit: [{ ...(data.Fruit as JsonObject[])[0], ItemId: `(O)${fruit}` }] });
+      const row = (data.TextureSpriteRow as number) ?? 0, bark = freeTexture(`${tex}Tree`); addTexture(bark, crop('TileSheets/fruitTrees', 0, row * 80, 432, 80), true);
+      setEntry(asset, open, { ...data, DisplayName: n, Texture: bark, TextureSpriteRow: 0, Fruit: [{ ...(data.Fruit as JsonObject[])[0], ItemId: `(O)${fruit}` }] });
       const s = structuredClone(entry('Data/Shops', 'SeedShop')) as JsonObject; s.Items = [...(s.Items as JsonObject[]), { ...(blank('ShopItemData') as JsonObject), Id: open, ItemId: `(O)${open}`, Price: 4000 }]; setEntry('Data/Shops', 'SeedShop', s);
     } else if (typeof copy === 'string') {
       const p = copy.split('/'), cols = COLUMNS[asset] ?? []; cols.forEach((c, i) => { if (/^(Name|Name shown|Title)$/.test(c)) { while (p.length <= i) p.push(''); p[i] = clean; } });
@@ -156,7 +161,7 @@ function MakeFrom({ asset, close }: { asset: string; close: () => void }) {
       setEntry(asset, id, p.join('/'));
     } else {
       const c = copy as JsonObject; for (const f of ['Name', 'DisplayName', 'ShopDisplayName']) if (f in c && c[f] !== null) c[f] = n; if ('Description' in c && c.Description) c.Description = `A new ${noun}.`;
-      if (animal) { for (const f of ['Texture', 'BabyTexture', 'HarvestedTexture']) { const t = f === 'Texture' ? ((c[f] as string) || `Animals/${from}`) : c[f] as string | null, i = t && getImage(t); if (!i) continue; const mine = `${tex}${f === 'Texture' ? '' : f.replace('Texture', '')}`; addTexture(mine, crop(norm(t), 0, 0, i.width, i.height), true); c[f] = mine; } }
+      if (animal) { for (const f of ['Texture', 'BabyTexture', 'HarvestedTexture']) { const t = f === 'Texture' ? ((c[f] as string) || `Animals/${from}`) : c[f] as string | null, i = t && getImage(t); if (!i) continue; const mine = freeTexture(`${tex}${f === 'Texture' ? '' : f.replace('Texture', '')}`); addTexture(mine, crop(norm(t), 0, 0, i.width, i.height), true); c[f] = mine; } }
       else if (asset === 'Data/Shirts' && pic) { const wide = getImage(pic.texture)!.width / 2, own = newCanvas(16, 32), g = own.getContext('2d', { willReadFrequently: true })!; g.drawImage(getImage(pic.texture)!, pic.x, pic.y, 8, 32, 0, 0, 8, 32); g.drawImage(getImage(pic.texture)!, pic.x + wide, pic.y, 8, 32, 8, 0, 8, 32); addTexture(tex, own, true); c.Texture = tex; c.SpriteIndex = 0; }
       else if (pic && 'Texture' in c) { addTexture(tex, crop(pic.texture, pic.x, pic.y, pic.w, pic.h), true); c.Texture = tex; if ('SpriteIndex' in c) c.SpriteIndex = 0; }
       setEntry(asset, id, c);

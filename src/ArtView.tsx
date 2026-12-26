@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { MOD, slug } from '../shared/model.ts';
-import { S, addTexture, ask, getImage, markPainted, newCanvas, notify, record, replaceImage, revertTexture, bumpImages, textureExists, textureSize, toast, useStore } from './store.ts';
+import { S, addTexture, ask, freeTexture, getImage, markPainted, newCanvas, notify, record, replaceImage, revertTexture, bumpImages, textureExists, textureSize, toast, useStore } from './store.ts';
 import { Dialog, IconPic, Search } from './ui.tsx';
 
 type Tool = 'pencil' | 'eraser' | 'fill' | 'line' | 'rect' | 'pick' | 'select';
@@ -27,7 +27,7 @@ export function ArtView() {
 function Folder({ title, open, count, children }: { title: string; open: boolean; count: number; children: () => React.ReactNode }) { const [o, setO] = useState(open); return <details open={o} onToggle={e => setO((e.target as HTMLDetailsElement).open)}><summary>{title}<span>{count}</span></summary>{o && children()}</details>; }
 
 function NewPicture({ close }: { close: () => void }) {
-  const [name, setName] = useState(''), [w, setW] = useState(16), [h, setH] = useState(16), [file, setFile] = useState<File | null>(null), asset = `Mods/${MOD}/${slug(name)}`, taken = textureExists(asset);
+  const [name, setName] = useState(''), [w, setW] = useState(16), [h, setH] = useState(16), [file, setFile] = useState<File | null>(null), asset = `Mods/${MOD}/${slug(name)}`, taken = freeTexture(asset) !== asset;
   const make = async () => { let c = newCanvas(w, h); if (file) { const b = await createImageBitmap(file); if (b.width > 4096 || b.height > 4096) return toast('That picture is too large. Use one up to 4096 pixels wide and tall.'); c = newCanvas(b.width, b.height); c.getContext('2d')!.drawImage(b, 0, 0); } addTexture(asset, c); S.art = { asset, focus: null }; notify(); close(); };
   return <Dialog title="New picture" close={close}><label className="field">Name<input autoFocus value={name} onChange={e => setName(e.target.value)} /></label>
     <label className="field">Start from a file (optional)<input type="file" accept="image/png" onChange={e => { const f = e.target.files?.[0] ?? null; setFile(f); if (f && !name) setName(f.name.replace(/\.[^.]+$/, '')); }} /></label>
@@ -38,7 +38,7 @@ function NewPicture({ close }: { close: () => void }) {
 
 function Painter({ asset }: { asset: string }) {
   useStore(); const [, tick] = useState(0), refresh = () => tick(n => n + 1);
-  const box = useRef<HTMLDivElement>(null), ref = useRef<HTMLCanvasElement>(null), img = getImage(asset);
+  const box = useRef<HTMLDivElement>(null), ref = useRef<HTMLCanvasElement>(null), file = useRef<HTMLInputElement>(null), img = getImage(asset);
   const st = useRef({ v: null as null | { x: number; y: number; z: number }, hover: null as null | { x: number; y: number }, down: null as null | { x: number; y: number; before: ImageData | null; pan?: { cx: number; cy: number; ox: number; oy: number }; move?: { piece: HTMLCanvasElement; from: Box } }, last: { x: 0, y: 0 }, sel: null as Box | null, frame: 0, space: false }).current;
   const focus = S.art.focus;
   const fit = (f: Box) => { const b = box.current!, z = Math.max(1, Math.min(32, Math.floor(Math.min(b.clientWidth / (f.w + 4), b.clientHeight / (f.h + 4))))); st.v = { z, x: (f.x + f.w / 2) * z - b.clientWidth / 2, y: (f.y + f.h / 2) * z - b.clientHeight / 2 }; };
@@ -71,10 +71,29 @@ function Painter({ asset }: { asset: string }) {
   }, [img]);
   const zoomAt = (px: number, py: number, k: number) => { const v = st.v!, z = Math.max(.5, Math.min(48, v.z * k)), f = z / v.z; v.x = (v.x + px) * f - px; v.y = (v.y + py) * f - py; v.z = z; };
   const snap = () => g2().getImageData(0, 0, img!.width, img!.height);
-  const commit = (before: ImageData) => { const after = snap(); if (after.data.every((v, i) => v === before.data[i])) return; const put = (d: ImageData) => { const c = getImage(asset)!; c.width = d.width; c.height = d.height; c.getContext('2d', { willReadFrequently: true })!.putImageData(d, 0, 0); markPainted(asset); }; record(`art:${asset}`, { undo: () => put(before), redo: () => put(after) }); markPainted(asset); };
+  /** Remembers only the part that changed, because whole copies of a large picture would fill the memory. */
+  const commit = (before: ImageData) => {
+    const after = snap(), a = new Uint32Array(before.data.buffer), b = new Uint32Array(after.data.buffer), W = after.width; let x0 = W, y0 = after.height, x1 = -1, y1 = -1;
+    for (let i = 0; i < b.length; i++) if (a[i] !== b[i]) { const x = i % W, y = (i - x) / W; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; y1 = y; } if (x1 < 0) return;
+    const w = x1 - x0 + 1, h = y1 - y0 + 1, part = (from: Uint32Array) => { const d = new ImageData(w, h), px = new Uint32Array(d.data.buffer); for (let y = 0; y < h; y++) px.set(from.subarray((y0 + y) * W + x0, (y0 + y) * W + x0 + w), y * w); return d; };
+    const was = part(a), now = part(b), put = (d: ImageData) => { getImage(asset)!.getContext('2d', { willReadFrequently: true })!.putImageData(d, x0, y0); markPainted(asset); }; record(`art:${asset}`, { undo: () => put(was), redo: () => put(now) }); markPainted(asset);
+  };
   const edit = (f: () => void) => { const b = snap(); f(); commit(b); draw(); };
   const cut = (s: Box) => { const c = newCanvas(s.w, s.h); c.getContext('2d')!.drawImage(img!, s.x, s.y, s.w, s.h, 0, 0, s.w, s.h); return c; };
   const paste = () => { const v = st.v!, b = box.current!, c = ui.clip!, grid = ui.grid || 1, near = st.sel ?? { x: Math.max(0, Math.round((v.x + b.clientWidth / 2) / v.z / grid) * grid), y: Math.max(0, Math.round((v.y + b.clientHeight / 2) / v.z / grid) * grid) }; const x = Math.min(near.x, Math.max(0, img!.width - c.width)), y = Math.min(near.y, Math.max(0, img!.height - c.height)); edit(() => g2().drawImage(c, x, y)); st.sel = { x, y, w: c.width, h: c.height }; ui.tool = 'select'; refresh(); };
+  /** Mirrors or turns the selected piece, or the whole picture when nothing is selected. */
+  const turn = (how: 'mirror' | 'flip' | 'turn') => {
+    if (!img) return; const s = st.sel ?? focus ?? { x: 0, y: 0, w: img.width, h: img.height }, [w, h] = how === 'turn' ? [s.h, s.w] : [s.w, s.h]; if (s.x < 0 || s.y < 0 || s.x + w > img.width || s.y + h > img.height) return toast(how === 'turn' ? "There isn't room to turn that here. Select a square piece." : 'Move the piece inside the picture first.');
+    const piece = cut(s), c = newCanvas(w, h), g = c.getContext('2d')!; if (how === 'mirror') { g.translate(w, 0); g.scale(-1, 1); } else if (how === 'flip') { g.translate(0, h); g.scale(1, -1); } else { g.translate(w, 0); g.rotate(Math.PI / 2); } g.imageSmoothingEnabled = false; g.drawImage(piece, 0, 0);
+    edit(() => { g2().clearRect(s.x, s.y, s.w, s.h); g2().clearRect(s.x, s.y, w, h); g2().drawImage(c, s.x, s.y); }); if (st.sel) st.sel = { ...s, w, h }; refresh();
+  };
+  const save = () => img!.toBlob(b => { if (!b) return toast('That picture could not be saved.'); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = `${asset.split('/').pop()!.replace(`${MOD}_`, '')}.png`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10_000); }, 'image/png');
+  /** Brings in a picture file. One that is exactly as large as the picture or the selection takes its place, so art can go to another program and back. */
+  const bring = async (f: File | undefined) => {
+    if (!f || !img) return; let b: ImageBitmap; try { b = await createImageBitmap(f); } catch { return toast('That file could not be read as a picture.'); } if (b.width > 4096 || b.height > 4096) return toast('That picture is too large. Use one up to 4096 pixels wide and tall.');
+    const c = newCanvas(b.width, b.height); c.getContext('2d')!.drawImage(b, 0, 0); const at = [st.sel, focus, { x: 0, y: 0, w: img.width, h: img.height }].find(q => q?.w === c.width && q.h === c.height);
+    if (at) return edit(() => { g2().clearRect(at.x, at.y, at.w, at.h); g2().drawImage(c, at.x, at.y); }); ui.clip = c; if (focus) st.sel = focus; paste();
+  };
   const dot = (x: number, y: number) => { const g = g2(), o = Math.floor((ui.size - 1) / 2), s = st.sel; let q = { x: x - o, y: y - o, w: ui.size, h: ui.size }; if (s) { const x2 = Math.max(q.x, s.x), y2 = Math.max(q.y, s.y); q = { x: x2, y: y2, w: Math.min(q.x + q.w, s.x + s.w) - x2, h: Math.min(q.y + q.h, s.y + s.h) - y2 }; if (q.w <= 0 || q.h <= 0) return; } g.clearRect(q.x, q.y, q.w, q.h); if (ui.tool !== 'eraser') { g.globalAlpha = ui.alpha / 255; g.fillStyle = ui.color; g.fillRect(q.x, q.y, q.w, q.h); g.globalAlpha = 1; } };
   const shape = (a: { x: number; y: number }, b: { x: number; y: number }, f: (x: number, y: number) => void) => { if (ui.tool === 'rect') { for (let x = Math.min(a.x, b.x); x <= Math.max(a.x, b.x); x++) { f(x, a.y); f(x, b.y); } for (let y = Math.min(a.y, b.y); y <= Math.max(a.y, b.y); y++) { f(a.x, y); f(b.x, y); } } else line(a, b, f); };
   const at = (e: React.PointerEvent) => { const q = ref.current!.getBoundingClientRect(), v = st.v!; return { x: Math.floor((e.clientX - q.left + v.x) / v.z), y: Math.floor((e.clientY - q.top + v.y) / v.z) }; };
@@ -94,7 +113,7 @@ function Painter({ asset }: { asset: string }) {
   const move = (e: React.PointerEvent) => {
     if (!st.v) return; const h = at(e), d = st.down; st.hover = h;
     if (d?.pan) { st.v.x = d.pan.ox - (e.clientX - d.pan.cx); st.v.y = d.pan.oy - (e.clientY - d.pan.cy); } else if (d?.move) st.sel = { ...d.move.from, x: d.move.from.x + h.x - d.x, y: d.move.from.y + h.y - d.y };
-    else if (d && (ui.tool === 'pencil' || ui.tool === 'eraser')) { line(st.last, h, dot); st.last = h; } else if (d && ui.tool === 'select') { const x = Math.max(0, Math.min(d.x, h.x)), y = Math.max(0, Math.min(d.y, h.y)); st.sel = { x, y, w: Math.min(img!.width, Math.max(d.x, h.x) + 1) - x, h: Math.min(img!.height, Math.max(d.y, h.y) + 1) - y }; }
+    else if (d && (ui.tool === 'pencil' || ui.tool === 'eraser')) { line(st.last, h, dot); st.last = h; } else if (d && ui.tool === 'select') { const on = (v: number, most: number) => Math.max(0, Math.min(most - 1, v)), a = on(d.x, img!.width), b = on(h.x, img!.width), p = on(d.y, img!.height), q = on(h.y, img!.height); st.sel = { x: Math.min(a, b), y: Math.min(p, q), w: Math.abs(a - b) + 1, h: Math.abs(p - q) + 1 }; }
     draw();
   };
   const up = (e: React.PointerEvent) => { const d = st.down; st.down = null; if (!d) return; if (d.move) g2().drawImage(d.move.piece, st.sel!.x, st.sel!.y); else if (ui.tool === 'line' || ui.tool === 'rect') { remember(); shape(d, at(e), dot); } if (d.before) commit(d.before); draw(); };
@@ -106,13 +125,14 @@ function Painter({ asset }: { asset: string }) {
   return <><main className="stage">
     <div className="toolbar"><div className="seg">{TOOLS.map(([id, n, k]) => <button key={id} className={ui.tool === id ? 'on' : ''} title={`${n} (${k.toUpperCase()})`} onClick={() => { ui.tool = id; refresh(); }}>{n}</button>)}</div>
       <label>Brush<select value={ui.size} onChange={e => { ui.size = +e.target.value; refresh(); }}>{[1, 2, 3, 4, 6, 8].map(s => <option key={s} value={s}>{s} px</option>)}</select></label><label>Grid<select value={ui.grid} onChange={e => { ui.grid = +e.target.value; refresh(); }}><option value={0}>Off</option><option value={8}>8 px</option><option value={16}>16 px</option><option value={32}>32 px</option><option value={64}>64 px</option></select></label>
+      <div className="seg"><button title="Mirror the selection, or the whole picture, left to right" onClick={() => turn('mirror')}>Mirror</button><button title="Flip it upside down" onClick={() => turn('flip')}>Flip</button><button title="Turn it a quarter to the right" onClick={() => turn('turn')}>Turn</button></div>
       {focus && <button className="ghost" onClick={() => { S.art = { asset, focus: null }; notify(); }}>Show whole picture</button>}</div>
-    <div className="canvas" ref={box} onDragOver={e => e.preventDefault()} onDrop={async e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (!f || !img) return; try { const b = await createImageBitmap(f), c = newCanvas(b.width, b.height); c.getContext('2d')!.drawImage(b, 0, 0); ui.clip = c; if (focus) st.sel = focus; paste(); } catch { toast('That file could not be read as a picture.'); } }}><canvas ref={ref} data-testid="art" style={{ cursor: 'crosshair' }} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerLeave={() => { st.hover = null; draw(); }} onContextMenu={e => e.preventDefault()} /></div>
+    <div className="canvas" ref={box} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); void bring(e.dataTransfer.files[0]); }}><canvas ref={ref} data-testid="art" style={{ cursor: 'crosshair' }} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onPointerLeave={() => { st.hover = null; draw(); }} onContextMenu={e => e.preventDefault()} /></div>
     <div className="statusbar"><span>{asset.replace(`${MOD}/`, '').replace(`${MOD}_`, '')}, {img?.width} × {img?.height} pixels</span><span>Hold Space to move around. Pinch or Ctrl-scroll to zoom. Right-click picks a colour.</span></div></main>
     <aside className="side"><section className="palette"><div className="scroll"><h4>Colour</h4><div className="colour"><input type="color" aria-label="Colour" value={ui.color} onChange={e => { ui.color = e.target.value; refresh(); }} /><input aria-label="Colour code" value={ui.color} onChange={e => { if (/^#[0-9a-f]{6}$/i.test(e.target.value)) { ui.color = e.target.value.toLowerCase(); refresh(); } }} /></div><label className="field">Opacity<input type="range" min={1} max={255} value={ui.alpha} onChange={e => { ui.alpha = +e.target.value; refresh(); }} /></label>
       <h4>Recent</h4>{swatches(ui.recent)}<h4>In this picture</h4>{swatches(palette)}
-      <h4>Picture</h4><button onClick={resize}>Change size</button>{own && <button className="danger" onClick={async () => { if (await ask({ title: own.isNew ? 'Delete this picture?' : 'Put the original picture back?', body: "This can't be undone.", ok: own.isNew ? 'Delete picture' : 'Put it back', danger: true }) !== null) { revertTexture(asset); if (own.isNew) S.art = { asset: 'Maps/springobjects', focus: null }; notify(); } }}>{own.isNew ? 'Delete picture' : 'Put the original back'}</button>}
-      <p className="note">Drop a PNG onto the picture to paste it in. {!own?.isNew && 'Only the squares you change are added to your mod.'}</p></div></section></aside></>;
+      <h4>Picture</h4><div className="split"><button onClick={save} disabled={!img}>Save as PNG</button><button onClick={() => file.current!.click()}>Open a PNG</button></div><input ref={file} type="file" accept="image/*" hidden onChange={e => { void bring(e.target.files?.[0]); e.target.value = ''; }} /><button onClick={resize}>Change size</button>{own && <button className="danger" onClick={async () => { if (await ask({ title: own.isNew ? 'Delete this picture?' : 'Put the original picture back?', body: "This can't be undone.", ok: own.isNew ? 'Delete picture' : 'Put it back', danger: true }) !== null) { revertTexture(asset); if (own.isNew) S.art = { asset: 'Maps/springobjects', focus: null }; notify(); } }}>{own.isNew ? 'Delete picture' : 'Put the original back'}</button>}
+      <p className="note">Drop a PNG onto the picture to paste it in. One of the same size replaces it, so you can draw in another program and bring it back. {!own?.isNew && 'Only the squares you change are added to your mod.'}</p></div></section></aside></>;
 }
 const lum = (c: string) => { const n = parseInt(c.slice(1), 16); return (n >> 16) * .3 + (n >> 8 & 255) * .59 + (n & 255) * .11; };
 function line(a: { x: number; y: number }, b: { x: number; y: number }, f: (x: number, y: number) => void) { let { x, y } = a; const dx = Math.abs(b.x - x), dy = -Math.abs(b.y - y), sx = x < b.x ? 1 : -1, sy = y < b.y ? 1 : -1; let e = dx + dy; for (;;) { f(x, y); if (x === b.x && y === b.y) break; const t = 2 * e; if (t >= dy) { e += dy; x += sx; } if (t <= dx) { e += dx; y += sy; } } }

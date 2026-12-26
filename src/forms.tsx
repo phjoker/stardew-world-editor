@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import type { Json, JsonObject } from '../shared/model.ts';
 import { MOD, norm, same } from '../shared/model.ts';
-import { S, addTexture, getImage, itemInfo, keys, label, newCanvas, notify, text, textureExists, textureSize, type Field } from './store.ts';
+import { S, addTexture, freeTexture, getImage, itemInfo, keys, label, newCanvas, notify, text, textureExists, textureSize, type Field } from './store.ts';
 import { IconPic } from './ui.tsx';
 
 export const words = (s: string) => s.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/_/g, ' ').replace(/^(.)(.*)$/, (_, a: string, b: string) => a.toUpperCase() + b.toLowerCase()).replace(/\bnpc\b/i, 'NPC').replace(/ id\b/i, ' ID');
@@ -61,7 +61,7 @@ function DictBox({ type, name, value, onChange }: { type: string; name: string; 
 function TextureBox({ name, value, onChange }: { name: string; value: string | null; onChange: (v: Json) => void }) {
   const a = value ? norm(value) : '', ok = a && textureExists(a);
   return <span className="item"><input aria-label={name} value={value ?? ''} placeholder="Built in" onChange={e => onChange(e.target.value || null)} />{ok && <button onClick={() => { S.art = { asset: a, focus: null }; S.view = 'art'; notify(); }}>Draw</button>}
-    {ok && !a.startsWith('Mods/') && <button title="Copies the picture so you can redraw it without changing the original" onClick={() => { const n = `Mods/${MOD}/${a.split('/').pop()!.replace(/[^A-Za-z0-9]/g, '')}`, src = getImage(a); if (!textureExists(n)) { if (!src) return; const c = newCanvas(src.width, src.height); c.getContext('2d', { willReadFrequently: true })!.drawImage(src, 0, 0); addTexture(n, c, true); } onChange(n); }}>Use my own copy</button>}{value && !ok && <small className="bad">No such picture</small>}</span>;
+    {ok && !a.startsWith('Mods/') && <button title="Copies the picture so you can redraw it without changing the original" onClick={() => { const size = textureSize(a), had = `Mods/${MOD}/${a.split('/').pop()!.replace(/[^A-Za-z0-9]/g, '')}`, same = S.project!.textures[had], n = same && same.w === size?.w && same.h === size.h ? had : freeTexture(had), src = getImage(a); if (n !== had || !same) { if (!src) return; const c = newCanvas(src.width, src.height); c.getContext('2d', { willReadFrequently: true })!.drawImage(src, 0, 0); addTexture(n, c, true); } onChange(n); }}>Use my own copy</button>}{value && !ok && <small className="bad">No such picture</small>}</span>;
 }
 export function Fields({ type, value, onChange, first, original }: { type: string; value: JsonObject; onChange: (v: JsonObject) => void; first?: string[]; original?: JsonObject | null }) {
   const all = S.schema[type]?.fields ?? [], top = first ? first.map(n => all.find(f => f.name === n)).filter((f): f is Field => !!f) : all, rest = first ? all.filter(f => !first.includes(f.name)) : [];

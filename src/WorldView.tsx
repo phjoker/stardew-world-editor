@@ -11,7 +11,7 @@ import type { Placed } from '../shared/model.ts';
 import { MONSTERS } from '../shared/monsters.ts';
 import { OUTDOOR, TERRAINS, isTerrainTile, paintTerrain, terrainAt } from '../shared/terrain.ts';
 import { FLOORS, TRIMS, WALLPAPERS, WALLS, isRoomTile, ownAt, ownTemplate, paintOwn, paintRoom, roomAt } from '../shared/rooms.ts';
-import { ITEM_TABLES, itemInfo, newId, setList, setPlaced } from './store.ts';
+import { ITEM_TABLES, freeTexture, itemInfo, newId, record, setList, setPlaced } from './store.ts';
 import { drawCell } from './mapengine.ts';
 
 type Tool = 'move' | 'paint' | 'box' | 'fill' | 'erase' | 'copy' | 'exit';
@@ -44,7 +44,7 @@ export function WorldView() {
       if (e.metaKey || e.ctrlKey || /INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement).tagName)) return;
       const t = TOOLS.find(x => x.key === e.key.toLowerCase());
       if (t && !S.pick) { ui.tool = t.id; refresh(); }
-      if (e.key === 'Escape') { if (S.pick) { S.pick = null; notify(); } ui.brush = null; ui.terrain = null; ui.thing = null; ui.tool = 'move'; refresh(); }
+      if (e.key === 'Escape') { if (document.querySelector('dialog[open]')) return; if (S.pick) return stopPick(); ui.brush = null; ui.terrain = null; ui.thing = null; ui.tool = 'move'; refresh(); }
     };
     addEventListener('keydown', down); return () => removeEventListener('keydown', down);
   }, []);
@@ -58,7 +58,7 @@ export function WorldView() {
       <div className="toolbar">
         {!S.pick && <div className="seg">{TOOLS.map(t => <button key={t.id} className={ui.tool === t.id ? 'on' : ''} title={`${t.name} (${t.key.toUpperCase()})`} onClick={() => setTool(t.id)}>{t.name}</button>)}</div>}
         <span className={S.pick ? 'hint asking' : 'hint'}>{S.pick ? S.pick.text : (ui.tool === 'paint' || ui.tool === 'box') && ui.terrain ? TERRAINS.find(t => t.id === ui.terrain)?.hint ?? (ui.terrain === 'room' ? 'Drag to lay a floor. Its walls and edges follow. Leave a one-tile gap at the bottom for a door.' : 'Drag to paint your own ground. Its edges join up.') : ui.tool === 'paint' && ui.thing ? 'Click a clear tile to put it there. Use Select to move it or change how it behaves.' : TOOLS.find(t => t.id === ui.tool)!.hint}</span>
-        {S.pick && <><button className="ghost" onClick={() => { const p = S.pick!; S.pick = null; if (p.skip) p.skip(); else if (p.back) S.view = p.back; notify(); }}>{S.pick.skip ? 'Skip' : 'Cancel'}</button></>}
+        {S.pick && <><button className="ghost" onClick={stopPick}>{S.pick.skip ? 'Skip' : 'Cancel'}</button></>}
       </div>
       {doc ? <Canvas doc={doc} asset={S.mapAsset} sel={sel} onSelect={setSel} onExit={setExit} onBrush={setBrush} refresh={refresh} /> : <div className="empty">Opening map…</div>}
       <div className="statusbar">
@@ -79,6 +79,8 @@ export function WorldView() {
   </div>;
 }
 
+/** Leaves a "click a tile" request, going back to the screen that asked. */
+function stopPick() { const p = S.pick!; S.pick = null; if (p.skip) p.skip(); else if (p.back) S.view = p.back; notify(); }
 function openMap(asset: string) { S.mapAsset = asset; notify(); }
 
 function MapList({ onNew }: { onNew: () => void }) {
@@ -225,8 +227,8 @@ function Canvas({ doc, asset, sel, onSelect, onExit, onBrush, refresh }: { doc: 
     const n = Math.max(1, Math.abs(h.x - from[0]), Math.abs(h.y - from[1])), line = Array.from({ length: n }, (_, i) => ({ x: Math.round(from[0] + (h.x - from[0]) * (i + 1) / n), y: Math.round(from[1] + (h.y - from[1]) * (i + 1) / n) }));
     if (ui.tool === 'erase' && st.land) { const id = st.land; land(id, line.map(p => ({ x: p.x, y: p.y + st.dy })).filter(p => p.x >= 0 && p.y >= 0 && p.x < doc.w && p.y < doc.h && landAt(id, p.x, p.y)), false); return; }
     if (ui.tool === 'paint' && ui.terrain) { land(ui.terrain, line, true); return; }
-    if (ui.tool === 'erase') { if (h.x >= 0 && h.y >= 0 && h.x < doc.w && h.y < doc.h) clear(h.x, h.y); }
-    else if (ui.brush) { const d0 = st.drag!, b = ui.brush; if ((h.x - d0.sx) % b.w === 0 && (h.y - d0.sy) % b.h === 0) place(b, h); }
+    if (ui.tool === 'erase') { for (const p of line) if (p.x >= 0 && p.y >= 0 && p.x < doc.w && p.y < doc.h) clear(p.x, p.y); }
+    else if (ui.brush) { const d0 = st.drag!, b = ui.brush; for (const p of line) if ((p.x - d0.sx) % b.w === 0 && (p.y - d0.sy) % b.h === 0) place(b, p); }
   }
   function fill(h: { x: number; y: number }) {
     const b = ui.brush, l = layerOf(doc, ui.layer); if (ui.terrain) return toast('Use Paint or Box to lay terrain.'); if (!b) return toast('Pick some tiles first, on the right.');
@@ -291,7 +293,7 @@ function Canvas({ doc, asset, sel, onSelect, onExit, onBrush, refresh }: { doc: 
     else if (f) { const s = await importTiles(f); if (s) { place(s, h); onBrush(s); } }
   }
   return <div className="canvas" ref={box} onDragOver={e => { e.preventDefault(); st.hover = tileAt(e); draw(); }} onDrop={drop}>
-    <canvas ref={ref} data-testid="map" style={{ cursor: S.pick || ui.tool !== 'move' ? 'crosshair' : 'default' }} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerLeave={() => { if (!st.drag) { st.hover = null; draw(); } }} onContextMenu={e => e.preventDefault()} />
+    <canvas ref={ref} data-testid="map" style={{ cursor: S.pick || ui.tool !== 'move' ? 'crosshair' : 'default' }} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onPointerLeave={() => { if (!st.drag) { st.hover = null; draw(); } }} onContextMenu={e => e.preventDefault()} />
     <div className="zoom"><button title="Zoom out" onClick={() => zoom(1 / 1.25)}>−</button><button title="Zoom in" onClick={() => zoom(1.25)}>+</button><button title="Show the whole map" onClick={() => { const b = box.current!, v = view(); v.zoom = Math.max(.25, Math.min(b.clientWidth / doc.w, b.clientHeight / doc.h) / T); v.x = (doc.w * T * v.zoom - b.clientWidth) / 2; v.y = (doc.h * T * v.zoom - b.clientHeight) / 2; draw(); }}>Fit</button></div>
   </div>;
 }
@@ -303,7 +305,7 @@ async function importTiles(f: File): Promise<Stamp | null> {
   if (!/^image\//.test(f.type)) { toast('Drop a picture file, such as a PNG.'); return null; }
   const img = await createImageBitmap(f); if (img.width > 4096 || img.height > 4096) { toast('That picture is too large. Use one up to 4096 pixels wide and tall.'); return null; }
   const w = Math.ceil(img.width / T), h = Math.ceil(img.height / T), c = newCanvas(w * T, h * T); c.getContext('2d', { willReadFrequently: true })!.drawImage(img, 0, 0);
-  const base = slug(f.name.replace(/\.[^.]+$/, '')) || 'Picture'; let name = `Mods/${MOD}/${base}`; for (let n = 2; textureExists(name); n++) name = `Mods/${MOD}/${base}${n}`;
+  const base = slug(f.name.replace(/\.[^.]+$/, '')) || 'Picture'; const name = freeTexture(`Mods/${MOD}/${base}`);
   addTexture(name, c);
   return { name: base, w, h, layers: [{ id: ui.layer, cells: Array.from({ length: w * h }, (_, i) => ({ img: name, idx: i })) }] };
 }
@@ -333,7 +335,7 @@ function OwnGround({ close, done }: { close: () => void; done: (id: string) => v
   const [name, setName] = useState(''), [colour, setColour] = useState('#b98a5a'), [solid, setSolid] = useState(false);
   const create = () => {
     const c = newCanvas(64, 64), g = c.getContext('2d', { willReadFrequently: true })!, img = g.createImageData(64, 64); img.data.set(ownTemplate([1, 3, 5].map(i => parseInt(colour.slice(i, i + 2), 16)) as [number, number, number])); g.putImageData(img, 0, 0);
-    const base = `Mods/${MOD}/Ground${slug(name)}`; let image = base; for (let n = 2; textureExists(image); n++) image = base + n; addTexture(image, c);
+    const image = freeTexture(`Mods/${MOD}/Ground${slug(name)}`); addTexture(image, c);
     const id = newId(); setList('terrains', [...(S.project!.terrains ?? []), { id, name: name.trim(), image, x: 0, y: 0, ...(solid ? { solid } : {}) }], `map:${S.mapAsset}`); close(); done(id && `own:${id}`); toast('Ready to paint. Use "Draw this one" to give it your own look.');
   };
   return <Dialog title="Your own ground" close={close}><p>You get a picture with 16 tiles: the middle, the edges and the corners. Paint over them in Art, and the ground joins up wherever you lay it.</p><label className="field">Name<input autoFocus value={name} onChange={e => setName(e.target.value)} placeholder="Red clay" /></label><label className="field">Colour to start from<input type="color" value={colour} onChange={e => setColour(e.target.value)} /></label><label className="check"><input type="checkbox" checked={solid} onChange={e => setSolid(e.target.checked)} />Players can't walk on it, like lava or a pond</label><footer><button onClick={close}>Cancel</button><button className="primary" disabled={!slug(name)} onClick={create}>Create</button></footer></Dialog>;
@@ -416,7 +418,7 @@ function TilePanel({ doc, asset, at, onConnect, close }: { doc: MapDoc; asset: s
   return <section className="palette tile"><header><h3>Tile {at.x}, {at.y}</h3><button className="x" title="Close" onClick={close}>×</button></header><div className="scroll">
     {people.map(m => <div key={m.person} className="block"><b>{m.text} lives here</b><button onClick={() => { S.person = m.person!; S.view = 'people'; notify(); }}>Edit {m.text}</button></div>)}
     {markers(doc, asset).filter(m => m.put && m.x === at.x && m.y === at.y).map(m => { const t = m.put!, set = (v: Partial<Placed>) => setPlaced(S.project!.placed!.map(p => p === t ? { ...p, ...v } : p)); return <div key={t.id} className="block"><b className="item"><IconPic icon={thingIcon(t)} size={32} />{thingName(t)}</b>
-      {t.kind === 'item' && <label className="field">How it's found<select value={t.mode} onChange={e => set({ mode: e.target.value as Placed['mode'] })}><option value="pickup">Lying here once, to pick up</option><option value="daily">Here again every day</option><option value="fixed">Stays put, like a machine or ornament</option><option value="chest">In a gift box</option></select></label>}
+      {t.kind === 'item' && <label className="field">How it's found<select value={t.mode} onChange={e => set({ mode: e.target.value as Placed['mode'] })}><option value="pickup">Lying here once, to pick up</option>{!t.ref.startsWith('(F)') && <option value="daily">Here again every day</option>}<option value="fixed">Stays put, like a machine or ornament</option><option value="chest">In a gift box</option></select></label>}
       {(t.kind === 'monster' || t.mode !== 'fixed') && <label className="field">How many<input type="number" min={1} max={99} value={t.count} onChange={e => set({ count: Math.max(1, Math.min(99, Math.round(+e.target.value) || 1)) })} /></label>}
       <div className="split">{t.kind === 'monster' && <button onClick={() => { S.dataAsset = 'Data/Monsters'; S.dataKey = t.ref; S.view = 'data'; notify(); }}>Edit this enemy</button>}<button className="danger" onClick={() => { setPlaced(S.project!.placed!.filter(p => p !== t)); }}>Take it away</button></div></div>; })}
     {warp && <div className="block"><b>Exit to {mapTitle(mapOf(warp.to) ?? warp.to)}</b><p>Players arrive at tile {warp.tx}, {warp.ty}.</p><button onClick={() => { const m = mapOf(warp.to); if (m) openMap(m); }}>Go there</button><button className="danger" onClick={() => { setProps(asset, doc, { ...doc.props, Warp: formatWarps(warps.filter((_, n) => n !== wi)) }); notify(); }}>Remove exit</button></div>}
@@ -456,7 +458,7 @@ const GROUND: Record<string, { name: string; img: string; idx: number[] }> = {
   sand: { name: 'Sandy beach', img: 'Maps/spring_beach', idx: [42] },
 };
 function NewArea({ close }: { close: () => void }) {
-  const [name, setName] = useState(''), [from, setFrom] = useState('grass'), [copy, setCopy] = useState('Maps/Woods'), [w, setW] = useState(40), [h, setH] = useState(30), key = slug(name), taken = !!S.project!.areas[key];
+  const [name, setName] = useState(''), [from, setFrom] = useState('grass'), [copy, setCopy] = useState('Maps/Woods'), [w, setW] = useState(40), [h, setH] = useState(30), key = slug(name), taken = Object.keys(S.project!.areas).some(k => k.toLowerCase() === key.toLowerCase());
   async function create() {
     let d: MapDoc;
     if (from === 'copy' || from === 'room') { d = structuredClone(await loadMap(from === 'room' ? 'Maps/Shed' : copy)); delete d.props.Warp; delete d.props.NPCWarp; }
@@ -483,8 +485,8 @@ function Resize({ doc, close }: { doc: MapDoc; close: () => void }) {
   const [w, setW] = useState(doc.w), [h, setH] = useState(doc.h), ok = w >= 5 && w <= 200 && h >= 5 && h <= 200;
   const run = () => {
     const move = <V,>(r: Record<string, V>) => Object.fromEntries(Object.entries(r).flatMap(([k, v]) => { const x = +k % doc.w, y = Math.floor(+k / doc.w); return x < w && y < h ? [[y * w + x, v]] : []; }));
-    setMap(S.mapAsset, { ...doc, w, h, layers: doc.layers.map(l => ({ ...l, anim: move(l.anim), props: move(l.props), cells: Array.from({ length: w * h }, (_, i) => { const x = i % w, y = Math.floor(i / w); return x < doc.w && y < doc.h ? l.cells[y * doc.w + x] : 0; }) })) });
-    ui.views.delete(S.mapAsset); close();
+    const asset = S.mapAsset, sized: MapDoc = { ...doc, w, h, layers: doc.layers.map(l => ({ ...l, anim: move(l.anim), props: move(l.props), cells: Array.from({ length: w * h }, (_, i) => { const x = i % w, y = Math.floor(i / w); return x < doc.w && y < doc.h ? l.cells[y * doc.w + x] : 0; }) })) }, put = (d: MapDoc) => { ui.views.delete(asset); setMap(asset, d); };
+    put(sized); record(`map:${asset}`, { undo: () => put(doc), redo: () => put(sized) }); close();
   };
-  return <Dialog title="Resize area" close={close}><p>Space is added or cut at the right and bottom edges. This clears nothing else, but it can't be undone.</p><div className="two"><label className="field">Width in tiles<input type="number" value={w} onChange={e => setW(+e.target.value)} /></label><label className="field">Height in tiles<input type="number" value={h} onChange={e => setH(+e.target.value)} /></label></div><footer><button onClick={close}>Cancel</button><button className="primary" disabled={!ok} onClick={run}>Resize</button></footer></Dialog>;
+  return <Dialog title="Resize area" close={close}><p>Space is added or cut at the right and bottom edges. Undo puts it back.</p><div className="two"><label className="field">Width in tiles<input type="number" value={w} onChange={e => setW(+e.target.value)} /></label><label className="field">Height in tiles<input type="number" value={h} onChange={e => setH(+e.target.value)} /></label></div><footer><button onClick={close}>Cancel</button><button className="primary" disabled={!ok} onClick={run}>Resize</button></footer></Dialog>;
 }

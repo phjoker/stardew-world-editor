@@ -130,7 +130,7 @@ The [website](https://phjoker.github.io/stardew-world-editor/#ideas) has picture
 5. **Cutscenes**: drag people to make them walk, add steps and choices, and press Play. The game's own scenes can be opened and changed too.
 6. **Festivals**: change the game's own or add one on any free day. New festivals have guests, talk, music and shops, but no built-in contests.
 7. **Blueprints**: new mechanics without code. Pick when it happens, what must be true, and what it does. "See the C#" shows the code it writes, and the "Your own C#" card takes anything the cards can't do.
-8. **Art**: redraw any picture, or drop in a PNG.
+8. **Art**: redraw any picture, mirror, flip or turn it, or save it as a PNG, change it in another program and open it again.
 9. **Play**: starts the game on a throwaway farm with your mod in it. **Send my changes** updates it while it runs.
 10. **Make mod**: writes the mod and a zip to share into the project's `export` folder, or puts the mod straight into the game's mod folder.
 
@@ -146,6 +146,7 @@ Two mods that change the same tile or the same value still clash, and the one lo
 
 - **Your mods** are in the `projects` folder and save by themselves. If you replace the editor with a newer ZIP, move that folder across. With Git, run `git pull` and `npm install`.
 - **Backups** are under your mod's name at the top left. The editor keeps the last 20 versions, about one for every 20 minutes of work. **Save a copy** gives you a zip to keep somewhere else.
+- **Copies from other people** can hold their own C#, which can do anything on your computer. The editor won't play or build such a mod until you allow it, so read the code under Blueprints first.
 - **Deleted mods** move to `projects/.deleted`, so you can get them back by hand.
 - **Test plays** use a temporary farm, with their own settings and saves, away from yours.
 - **Your real farm** is different. Once you put a mod in the game's own mods folder, it can change that farm like any other mod. Back up the save first.

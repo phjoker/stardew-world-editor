@@ -5,6 +5,7 @@ import { PNG } from 'pngjs';
 import type { Json, MapDoc, Project, Sheet } from '../shared/model.ts';
 import { byId, isNewMap, norm, slug } from '../shared/model.ts';
 import type { ExportSource, Pixels } from '../shared/exporter.ts';
+import { hasOwnCode } from '../shared/blueprints.ts';
 import { mergeArt, mergeMap, mergeValue } from '../shared/rebase.ts';
 
 export const root = path.resolve(import.meta.dirname, '..');
@@ -20,10 +21,12 @@ const json = <T>(f: string) => parse<T>(readFileSync(f, 'utf8'));
 const enc = (asset: string) => encodeURIComponent(asset).replace(/\*/g, '%2A');
 
 let count = 0;
+/** Windows won't replace a file while a virus scanner or another program is looking at it, which passes in a moment. */
+function swap(from: string, to: string) { for (let tries = 0; ; tries++) try { renameSync(from, to); return; } catch (e) { if (process.platform !== 'win32' || tries > 8 || !/^(EPERM|EACCES|EBUSY)$/.test((e as NodeJS.ErrnoException).code ?? '')) throw e; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20 * (tries + 1)); } }
 /** Write beside the target, then swap, so a crash can't leave half a file. */
 export function write(file: string, body: string | Uint8Array) {
   mkdirSync(path.dirname(file), { recursive: true }); const tmp = `${file}.${process.pid}-${++count}.tmp`;
-  try { writeFileSync(tmp, body); renameSync(tmp, file); } catch (e) { rmSync(tmp, { force: true }); throw e; }
+  try { writeFileSync(tmp, body); swap(tmp, file); } catch (e) { rmSync(tmp, { force: true }); throw e; }
 }
 /** Joins a request path to a folder, refusing anything that escapes it. */
 export function inside(base: string, rel: string) {
@@ -46,6 +49,8 @@ const baseFile = (id: string, kind: 'maps' | 'textures' | 'data', asset: string)
 const projectFile = (id: string) => path.join(projectDir(id), 'project.json');
 
 const plain = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+/** Checks the cards of a blueprint, however deep they go. */
+const goodSteps = (list: unknown, deep = 0): boolean => Array.isArray(list) && deep < 60 && list.every(s => plain(s) && typeof s.id === 'string' && typeof s.kind === 'string' && plain(s.args ??= {}) && [s.yes, s.no].every(b => b === undefined || goodSteps(b, deep + 1)));
 /** Checks that a project has the shape the editor expects, and fills in lists that older versions left out. */
 export function checkProject(v: unknown): Project {
   const bad = (what: string): never => { throw new Error(`This mod's file is damaged (${what}). You can put an earlier version back from its backups.`); };
@@ -59,9 +64,15 @@ export function checkProject(v: unknown): Project {
   for (const k of ['monsters', 'translations', 'rewards'] as const) if (p[k] !== undefined && !plain(p[k])) bad(k);
   p.maps.forEach(assetName); Object.keys(p.textures).forEach(assetName); for (const [a, e] of Object.entries(p.data)) { assetName(a); if (!plain(e)) bad(a); }
   for (const t of p.terrains ?? []) if (!plain(t) || typeof t.id !== 'string' || typeof t.name !== 'string' || typeof t.image !== 'string' || !Number.isInteger(t.x) || !Number.isInteger(t.y)) bad('own ground');
-  for (const r of Object.values(p.rewards ?? {})) if (!plain(r) || !Array.isArray(r.items)) bad('rewards');
+  for (const r of Object.values(p.rewards ?? {})) if (!plain(r) || !Array.isArray(r.items) || r.items.some(i => !plain(i) || typeof i.id !== 'string')) bad('rewards');
+  for (const a of Object.values(p.areas)) if (!plain(a) || typeof a.displayName !== 'string') bad('areas');
+  for (const t of Object.values(p.textures)) if (!plain(t) || !(t.w > 0) || !(t.h > 0)) bad('pictures');
+  for (const s of p.stamps) if (!plain(s) || typeof s.name !== 'string' || !(s.w > 0) || !(s.h > 0) || !Array.isArray(s.layers) || s.layers.some(l => !plain(l) || !Array.isArray(l.cells))) bad('kept pieces');
+  for (const m of Object.values(p.monsters ?? {})) if (typeof m !== 'string') bad('enemies');
+  for (const t of Object.values(p.translations ?? {})) if (!plain(t) || Object.values(t).some(v => typeof v !== 'string')) bad('translations');
+  if (p.formerIds !== undefined && (!Array.isArray(p.formerIds) || p.formerIds.some(i => typeof i !== 'string'))) bad('former IDs');
   for (const t of p.placed ?? []) if (!plain(t) || typeof t.location !== 'string' || typeof t.ref !== 'string' || !Number.isInteger(t.x) || !Number.isInteger(t.y)) bad('placed things');
-  for (const b of p.blueprints ?? []) if (!plain(b) || !plain(b.when) || !Array.isArray(b.only) || !Array.isArray(b.steps)) bad('blueprints');
+  for (const b of p.blueprints ?? []) if (!plain(b) || typeof b.name !== 'string' || typeof b.id !== 'string' || !goodSteps([b.when]) || !goodSteps(b.only) || !goodSteps(b.steps)) bad('blueprints');
   return p;
 }
 export function checkMap(v: unknown): MapDoc {
@@ -82,16 +93,19 @@ export function saveProject(p: Project) {
 export function newProject(name: string, author: string): Project {
   name = name.trim().slice(0, 100); author = author.trim().slice(0, 100);
   if (!slug(name) || !slug(author)) throw new Error('Give the mod a name and an author, using letters or numbers.');
-  const p: Project = { id: freeId(name), name, author, version: '1.0.0', description: `${name}, made with Stardew World Editor.`, uniqueId: `${slug(author)}.${slug(name)}`, areas: {}, maps: [], textures: {}, data: {}, stamps: [], base: stampOf('game') };
+  const p: Project = { id: freeId(name), name, author, version: '1.0.0', description: `${name}, made with Stardew World Editor.`, uniqueId: freeUid(`${slug(author)}.${slug(name)}`), areas: {}, maps: [], textures: {}, data: {}, stamps: [], base: stampOf('game') };
   saveProject(p); return p;
 }
 export function freeId(name: string) {
-  const base = name.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'mod';
+  const base = name.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60).replace(/^(con|prn|aux|nul|com\d|lpt\d)$/, '$1-mod') || 'mod'; // Windows keeps those names for itself
   let id = base; for (let n = 2; existsSync(projectDir(id)); n++) id = `${base}-${n}`; return id;
 }
+/** The names of other projects here with the same unique ID. The game loads only one mod for each. */
+export const sharers = (p: Pick<Project, 'id' | 'uniqueId'>) => folders().filter(d => d !== p.id).flatMap(d => { try { const q = json<Project>(projectFile(d)); return q.uniqueId?.toLowerCase() === p.uniqueId.toLowerCase() ? [q.name] : []; } catch { return []; } });
+function freeUid(base: string) { let uid = base; for (let n = 2; sharers({ id: '', uniqueId: uid }).length; n++) uid = `${base}${n}`; return uid; }
+const folders = () => existsSync(projectsDir) ? readdirSync(projectsDir).filter(d => /^[a-z0-9][a-z0-9-]*$/.test(d) && existsSync(path.join(projectsDir, d, 'project.json'))) : [];
 export function listProjects() {
-  if (!existsSync(projectsDir)) return [];
-  return readdirSync(projectsDir).filter(d => /^[a-z0-9][a-z0-9-]*$/.test(d) && existsSync(path.join(projectsDir, d, 'project.json'))).map(d => {
+  return folders().map(d => {
     const saved = statSync(projectFile(d)).mtimeMs;
     try { const p = loadProject(d); return { id: d, name: p.name, author: p.author, saved }; } catch (e) { return { id: d, name: d, author: '', saved, broken: (e as Error).message }; }
   }).sort((a, b) => b.saved - a.saved);
@@ -100,7 +114,7 @@ export function listProjects() {
 const clone = (from: string, to: string, skip: string[]) => { mkdirSync(to, { recursive: true }); for (const f of readdirSync(from)) if (!skip.includes(f)) cpSync(path.join(from, f), path.join(to, f), { recursive: true, mode: constants.COPYFILE_FICLONE }); };
 export function duplicate(id: string): Project {
   const p = loadProject(id), name = `${p.name} copy`, to = freeId(name); clone(projectDir(id), projectDir(to), SKIP);
-  const q: Project = { ...p, id: to, name, uniqueId: `${p.uniqueId}Copy` }; put(q); return q;
+  const q: Project = { ...p, id: to, name, uniqueId: freeUid(`${p.uniqueId}Copy`) }; delete q.formerIds; put(q); return q;
 }
 /** Moves a mod out of the list. Nothing is erased, so a mistake can be undone by hand. */
 export function binProject(id: string) { const from = projectDir(id), to = path.join(projectsDir, '.deleted', `${id} ${stampNow()}`); mkdirSync(path.dirname(to), { recursive: true }); renameSync(from, to); return to; }
@@ -136,7 +150,9 @@ export function importProject(files: Record<string, Uint8Array>): Project {
   const p = checkProject(parse(Buffer.from(body).toString('utf8'))), id = freeId(p.name), put2: [string, Uint8Array][] = [];
   for (const m of p.maps) { const f = files[`maps/${enc(m)}.json`]; if (!f) throw new Error(`The map ${m} is missing from that zip.`); checkMap(parse(Buffer.from(f).toString('utf8'))); put2.push([mapFile(id, m), f]); }
   for (const t of Object.keys(p.textures)) { const f = files[`textures/${enc(t)}.png`]; if (!f) throw new Error(`The picture ${t} is missing from that zip.`); checkPng(f); put2.push([textureFile(id, t), f]); }
-  for (const [f, b] of put2) write(f, b); p.id = id; p.rev = 0; p.base = stampOf(libOf(p)); saveProject(p); return p;
+  p.id = id; p.rev = 0; p.base = stampOf(libOf(p)); if (hasOwnCode(p)) p.unchecked = true; else delete p.unchecked;
+  try { for (const [f, b] of put2) write(f, b); saveProject(p); } catch (e) { rmSync(projectDir(id), { recursive: true, force: true }); throw e; } // the folder is new, so there is nothing of anyone's in it
+  return p;
 }
 export function checkPng(b: Uint8Array) {
   const v = Buffer.from(b.buffer, b.byteOffset, b.byteLength), w = b.length > 33 ? v.readUInt32BE(16) : 0, h = b.length > 33 ? v.readUInt32BE(20) : 0;
@@ -208,19 +224,23 @@ export function openProject(id: string): { project: Project; notes: string[] } {
 }
 
 const LIST = '.world-editor-files.json';
-const madeHere = (dir: string, uniqueId: string) => { try { return existsSync(path.join(dir, LIST)) && json<{ UniqueID: string }>(path.join(dir, 'manifest.json')).UniqueID === uniqueId; } catch { return false; } };
+const madeHere = (dir: string, ids: string[]) => { try { return existsSync(path.join(dir, LIST)) && ids.includes(json<{ UniqueID: string }>(path.join(dir, 'manifest.json')).UniqueID); } catch { return false; } };
 /** Takes away a mod folder this project made earlier and no longer needs. Anything else in it is left alone. */
-export function removeMod(dir: string, uniqueId: string) {
-  if (!madeHere(dir, uniqueId)) return;
+export function removeMod(dir: string, ...ids: string[]) {
+  if (!madeHere(dir, ids)) return;
   for (const f of [...json<string[]>(path.join(dir, LIST)), LIST]) rmSync(inside(dir, f), { force: true });
   prune(dir);
 }
+/** Takes away what this project made in a folder under a name it no longer has. The game refuses two mods with one ID. */
+export function removeOld(base: string, keep: string[], ids: string[]) { if (existsSync(base)) for (const d of readdirSync(base, { withFileTypes: true })) if (d.isDirectory() && /^\[(CP|SMAPI)\] /.test(d.name) && !keep.includes(d.name)) removeMod(path.join(base, d.name), ...ids); }
 /** Removes folders that are now empty. */
 function prune(dir: string) { for (const d of readdirSync(dir, { withFileTypes: true })) if (d.isDirectory()) prune(path.join(dir, d.name)); if (!readdirSync(dir).length) rmdirSync(dir); }
+/** Stops before a folder that somebody else made would be written to. */
+export function checkFree(dir: string, ids: string[]) { if (existsSync(dir) && readdirSync(dir).length && !madeHere(dir, ids)) throw new Error(`"${path.basename(dir)}" already exists there and wasn't made by this project, so it was left alone. Rename your mod and try again.`); }
 /** Writes a mod folder, replacing only files this editor wrote there before. */
-export function writeMod(dir: string, uniqueId: string, files: Record<string, string | Uint8Array>) {
+export function writeMod(dir: string, ids: string | string[], files: Record<string, string | Uint8Array>) {
   if (existsSync(dir) && readdirSync(dir).length) {
-    if (!madeHere(dir, uniqueId)) throw new Error(`"${path.basename(dir)}" already exists there and wasn't made by this project, so it was left alone. Rename your mod and try again.`);
+    checkFree(dir, [ids].flat());
     for (const f of json<string[]>(path.join(dir, LIST))) if (!(f in files)) rmSync(inside(dir, f), { force: true });
   }
   for (const [f, body] of Object.entries(files)) write(inside(dir, f), body);

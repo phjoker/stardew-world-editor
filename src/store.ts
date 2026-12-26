@@ -60,7 +60,7 @@ const COMMON = ['Data/Objects', 'Data/Characters', 'Data/Locations', 'Data/BigCr
 async function openLibrary(which: 'game' | 'mods', stamp: string) {
   if (S.lib === which && S.stamp === stamp && S.index) return;
   const at = `/lib/${which}/${stamp}/`, [index, schema, sheets] = await Promise.all([call<Index>(at + 'index.json'), call<typeof S.schema>(at + 'schema.json'), call<typeof S.sheets>(`/api/sheets?lib=${which}`)]);
-  data.clear(); pending.clear(); Object.assign(S, { index, schema, sheets, lib: which, stamp }); await Promise.all(COMMON.map(loadData));
+  data.clear(); pending.clear(); era++; Object.assign(S, { index, schema, sheets, lib: which, stamp }); await Promise.all(COMMON.map(a => S.index?.data[a] ? fetchData(a) : undefined));
 }
 export async function readStatus() { S.status = await call<Status>('/api/status'); S.run = S.status.run; watchRun(); notify(); return S.status; }
 let watching = 0;
@@ -92,7 +92,7 @@ export const ask = (q: { title: string; body?: string; value?: string; ok: strin
 
 // --- saving ---
 const dirty = { project: false, maps: new Set<string>(), textures: new Set<string>() };
-let timer = 0, running: Promise<void> | null = null;
+let timer = 0, running: Promise<void> | null = null, misses = 0;
 export const unsaved = () => dirty.project || dirty.maps.size > 0 || dirty.textures.size > 0;
 export function touch(what: { map?: string; texture?: string } = {}) {
   dirty.project = true;
@@ -116,10 +116,12 @@ export async function flush(): Promise<void> {
         ...t.map(async a => call(at('textures', a), { method: 'PUT', body: await toPng(images.get(a) as HTMLCanvasElement) })),
       ]);
       p.rev = (await call<{ rev: number }>(`/api/projects/${p.id}`, { method: 'PUT', body })).rev;
-      S.save = unsaved() ? 'saving' : 'saved'; S.saveError = '';
+      S.save = unsaved() ? 'saving' : 'saved'; S.saveError = ''; misses = 0;
     } catch (e) {
       dirty.project = true; m.forEach(a => dirty.maps.add(a)); t.forEach(a => dirty.textures.add(a));
-      S.save = 'error'; S.saveError = (e as Error).message; S.conflict = (e as { code?: number }).code === 409; throw e;
+      S.save = 'error'; S.saveError = (e as Error).message; S.conflict = (e as { code?: number }).code === 409;
+      if (!S.conflict) { clearTimeout(timer); timer = window.setTimeout(() => void flush().catch(() => {}), Math.min(60, 5 * 2 ** misses++) * 1000); } // the server may only be restarting
+      throw e;
     } finally { running = null; notify(); }
   })();
   await running;
@@ -144,11 +146,17 @@ export const canUndo = () => !!history.get(context())?.done.length;
 export const canRedo = () => !!history.get(context())?.undone.length;
 
 // --- pictures ---
-const images = new Map<string, HTMLCanvasElement | 'loading' | 'missing'>();
+const images = new Map<string, HTMLCanvasElement | 'loading' | 'missing'>(), failed = new Map<string, number>();
+/** Seconds to wait before asking again for something that didn't load. The server may only be restarting. */
+const pause = (tries: number) => Math.min(60, 3 * 2 ** tries) * 1000;
 export let imageVersion = 0;
 export const bumpImages = () => { imageVersion++; };
 export function newCanvas(w: number, h: number) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
 export const textureExists = (asset: string) => !!S.project?.textures[asset] || !!S.index.textures[asset];
+/** A name for a new picture that nothing else has. Capital letters don't count, because they don't in the game or on Windows and macOS. */
+export function freeTexture(base: string) { const has = new Set([...Object.keys(S.project!.textures), ...Object.keys(S.index.textures)].map(t => t.toLowerCase())); let name = base; for (let n = 2; has.has(name.toLowerCase()); n++) name = base + n; return name; }
+/** Whether this mod already has something with that ID, whatever its capital letters. */
+export const idTaken = (asset: string, id: string) => keys(asset).some(k => k.toLowerCase() === id.toLowerCase());
 export const textureSize = (asset: string) => S.project?.textures[asset] ?? S.index.textures[asset];
 export function getImage(assetName: string): HTMLCanvasElement | null {
   const asset = norm(assetName), hit = images.get(asset);
@@ -160,8 +168,8 @@ export function getImage(assetName: string): HTMLCanvasElement | null {
   if (!textureExists(asset)) return null;
   images.set(asset, 'loading');
   const img = new Image();
-  img.onload = () => { if (images.get(asset) !== 'loading') return; const c = newCanvas(img.width, img.height); c.getContext('2d', { willReadFrequently: true })!.drawImage(img, 0, 0); images.set(asset, c); imageVersion++; notifySoon(); };
-  img.onerror = () => { images.set(asset, 'missing'); };
+  img.onload = () => { if (images.get(asset) !== 'loading') return; const c = newCanvas(img.width, img.height); c.getContext('2d', { willReadFrequently: true })!.drawImage(img, 0, 0); images.set(asset, c); failed.delete(asset); imageVersion++; notifySoon(); };
+  img.onerror = () => { if (images.get(asset) !== 'loading') return; images.set(asset, 'missing'); const n = failed.get(asset) ?? 0; failed.set(asset, n + 1); window.setTimeout(() => { if (images.get(asset) === 'missing') { images.delete(asset); imageVersion++; notifySoon(); } }, pause(n)); };
   img.src = S.project?.textures[asset] ? `/api/projects/${S.project.id}/textures/${encodeURIComponent(asset)}` : lib(`textures/${asset.split('/').map(encodeURIComponent).join('/')}.png`);
   return null;
 }
@@ -180,13 +188,19 @@ export function markPainted(asset: string) {
   S.project!.textures[asset] = { w: c.width, h: c.height, isNew: !S.index.textures[asset] }; imageVersion++; touch({ texture: asset });
 }
 export function replaceImage(asset: string, c: HTMLCanvasElement) { images.set(asset, c); }
+/** Takes a new picture out of the mod, with undo. */
+export function dropTexture(asset: string, id = 'data') {
+  const p = S.project!, info = p.textures[asset], c = images.get(asset); if (!info) return;
+  const off = () => { delete p.textures[asset]; images.delete(asset); imageVersion++; touch(); }, back = () => { p.textures[asset] = info; if (c instanceof HTMLCanvasElement) { images.set(asset, c); touch({ texture: asset }); } else touch(); imageVersion++; };
+  off(); record(id, { undo: back, redo: off });
+}
 export function revertTexture(asset: string) { delete S.project!.textures[asset]; images.delete(asset); history.delete(`art:${asset}`); imageVersion++; touch(); }
 
 // --- maps ---
 const maps = new Map<string, MapDoc>(), loading = new Set<string>();
 export function getMap(asset: string): MapDoc | null {
   const hit = maps.get(asset); if (hit) return hit;
-  if (!loading.has(asset)) { loading.add(asset); void loadMap(asset).catch(e => toast(e.message)).finally(() => loading.delete(asset)); }
+  if (!loading.has(asset)) { loading.add(asset); void loadMap(asset).then(() => loading.delete(asset), e => { toast(e.message); window.setTimeout(() => { loading.delete(asset); notifySoon(); }, 3000); }); }
   return null;
 }
 export async function loadMap(asset: string): Promise<MapDoc> {
@@ -221,10 +235,13 @@ export function mapTitle(asset: string) {
 
 // --- game data ---
 const data = new Map<string, Record<string, Json>>();
-const pending = new Map<string, Promise<void>>();
+const pending = new Map<string, Promise<void>>(); let era = 0; // grows when another project's data takes the place of this one's
+const fetchData = (asset: string) => { const now = era; return call<Record<string, Json>>(lib(`data/${asset.split('/').map(encodeURIComponent).join('/')}.json`)).then(d => { if (now === era) { data.set(asset, byId(d)); notifySoon(); } }); };
+/** Keeps asking until the data is here or no longer wanted, so nothing stays empty after a hiccup. */
+const keepAsking = (asset: string, tries = 0): Promise<void> => { const now = era; return fetchData(asset).catch(() => new Promise<void>(r => { window.setTimeout(r, pause(tries)); }).then(() => now === era ? keepAsking(asset, tries + 1) : undefined)); };
 export function loadData(asset: string): Promise<void> {
   if (data.has(asset) || !S.index?.data[asset]) return Promise.resolve();
-  return pending.get(asset) ?? pending.set(asset, call<Record<string, Json>>(lib(`data/${asset.split('/').map(encodeURIComponent).join('/')}.json`)).then(d => { if (pending.has(asset)) { data.set(asset, byId(d)); notifySoon(); } })).get(asset)!;
+  return pending.get(asset) ?? pending.set(asset, keepAsking(asset)).get(asset)!;
 }
 const S_data = (asset: string) => data.get(asset);
 export function original(asset: string): Record<string, Json> | null { if (!data.has(asset)) void loadData(asset); return data.get(asset) ?? null; }

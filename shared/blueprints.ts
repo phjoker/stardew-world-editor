@@ -6,7 +6,7 @@ import { keyFor } from './translate.ts';
 
 export type ArgType = 'text' | 'long' | 'number' | 'item' | 'person' | 'place' | 'tile' | 'time' | 'season' | 'weather' | 'day' | 'monster' | 'sound' | 'buff' | 'scene' | 'letter' | 'check' | 'layer' | 'key' | 'code' | 'quest' | 'shop' | 'music' | 'recipe' | 'skill';
 export interface Arg { name: string; label: string; type: ArgType; start: string | number | boolean; optional?: boolean }
-interface Out { s: (v: unknown) => string; /** Text a player reads, which may have translations. */ t: (v: unknown) => string; n: (v: unknown) => string; id: () => string }
+interface Out { s: (v: unknown) => string; /** Text a player reads, which may have translations. */ t: (v: unknown) => string; n: (v: unknown) => string; /** Whole numbers, for anything the game counts in ones. */ i: (v: unknown) => string; id: () => string }
 export interface Card { kind: string; name: string; group: string; args: Arg[]; branch?: [string, string]; code: (a: Args, o: Out) => string }
 const arg = (name: string, label: string, type: ArgType, start: Arg['start'], optional = false): Arg => ({ name, label, type, start, optional });
 const spot = [arg('place', 'Place', 'place', 'Town'), arg('x', 'Tile across', 'tile', 30), arg('y', 'Tile down', 'tile', 60)];
@@ -15,11 +15,11 @@ const spot = [arg('place', 'Place', 'place', 'Town'), arg('x', 'Tile across', 't
 const GO = '\u0002', ANSWER = '\u0001'; // quoted text never contains these, so swapping them in later is safe
 export const TRIGGERS: Card[] = [
   { kind: 'day', name: 'A new day starts', group: 'Time', args: [], code: () => `OnDay(${GO});` },
-  { kind: 'time', name: 'The clock reaches a time', group: 'Time', args: [arg('time', 'Time', 'time', 900)], code: (a, o) => `OnTime(${o.n(a.time)}, ${GO});` },
+  { kind: 'time', name: 'The clock reaches a time', group: 'Time', args: [arg('time', 'Time', 'time', 900)], code: (a, o) => `OnTime(${o.i(a.time)}, ${GO});` },
   { kind: 'every', name: 'Every few seconds', group: 'Time', args: [arg('seconds', 'Seconds', 'number', 10)], code: (a, o) => `OnEvery(${o.n(a.seconds)}, ${GO});` },
   { kind: 'enter', name: 'The player enters a place', group: 'Places', args: [arg('place', 'Place', 'place', 'Town')], code: (a, o) => `OnEnter(${o.s(a.place)}, ${GO});` },
-  { kind: 'step', name: 'The player steps on a tile', group: 'Places', args: spot, code: (a, o) => `OnStep(${o.s(a.place)}, ${o.n(a.x)}, ${o.n(a.y)}, ${GO});` },
-  { kind: 'click', name: 'The player clicks a tile', group: 'Places', args: spot, code: (a, o) => `OnClick(${o.s(a.place)}, ${o.n(a.x)}, ${o.n(a.y)}, ${GO});` },
+  { kind: 'step', name: 'The player steps on a tile', group: 'Places', args: spot, code: (a, o) => `OnStep(${o.s(a.place)}, ${o.i(a.x)}, ${o.i(a.y)}, ${GO});` },
+  { kind: 'click', name: 'The player clicks a tile', group: 'Places', args: spot, code: (a, o) => `OnClick(${o.s(a.place)}, ${o.i(a.x)}, ${o.i(a.y)}, ${GO});` },
   { kind: 'use', name: 'The player uses an item', group: 'Items', args: [arg('item', 'Item', 'item', '(O)24'), arg('spend', 'Using it uses it up', 'check', true)], code: (a, o) => `OnUse(${o.s(a.item)}, ${!!a.spend}, ${GO});` },
   { kind: 'eat', name: 'The player eats something', group: 'Items', args: [arg('item', 'Food', 'item', '(O)24')], code: (a, o) => `OnEat(${o.s(a.item)}, ${GO});` },
   { kind: 'got', name: 'The player gets an item', group: 'Items', args: [arg('item', 'Item', 'item', '(O)24')], code: (a, o) => `OnGot(${o.s(a.item)}, ${GO});` },
@@ -37,14 +37,14 @@ export const CHECKS: Card[] = [
   { kind: 'season', name: "It's a certain season", group: 'Check', args: [arg('season', 'Season', 'season', 'spring')], code: (a, o) => `SeasonIs(${o.s(a.season)})` },
   { kind: 'weather', name: 'The weather is right', group: 'Check', args: [arg('weather', 'Weather', 'weather', 'Rain')], code: (a, o) => `WeatherIs(${o.s(a.weather)})` },
   { kind: 'weekday', name: "It's a certain day", group: 'Check', args: [arg('day', 'Day', 'day', 'Mon')], code: (a, o) => `DayIs(${o.s(a.day)})` },
-  { kind: 'between', name: "It's between two times", group: 'Check', args: [arg('from', 'From', 'time', 600), arg('to', 'Until', 'time', 1200)], code: (a, o) => `TimeBetween(${o.n(a.from)}, ${o.n(a.to)})` },
-  { kind: 'has', name: 'The player has an item', group: 'Check', args: [arg('item', 'Item', 'item', '(O)24'), arg('count', 'At least', 'number', 1)], code: (a, o) => `HasItem(${o.s(a.item)}, ${o.n(a.count)})` },
-  { kind: 'money', name: 'The player has enough money', group: 'Check', args: [arg('gold', 'Gold', 'number', 500)], code: (a, o) => `HasMoney(${o.n(a.gold)})` },
-  { kind: 'hearts', name: 'Someone likes the player', group: 'Check', args: [arg('person', 'Person', 'person', 'Abigail'), arg('hearts', 'Hearts, at least', 'number', 2)], code: (a, o) => `HasHearts(${o.s(a.person)}, ${o.n(a.hearts)})` },
+  { kind: 'between', name: "It's between two times", group: 'Check', args: [arg('from', 'From', 'time', 600), arg('to', 'Until', 'time', 1200)], code: (a, o) => `TimeBetween(${o.i(a.from)}, ${o.i(a.to)})` },
+  { kind: 'has', name: 'The player has an item', group: 'Check', args: [arg('item', 'Item', 'item', '(O)24'), arg('count', 'At least', 'number', 1)], code: (a, o) => `HasItem(${o.s(a.item)}, ${o.i(a.count)})` },
+  { kind: 'money', name: 'The player has enough money', group: 'Check', args: [arg('gold', 'Gold', 'number', 500)], code: (a, o) => `HasMoney(${o.i(a.gold)})` },
+  { kind: 'hearts', name: 'Someone likes the player', group: 'Check', args: [arg('person', 'Person', 'person', 'Abigail'), arg('hearts', 'Hearts, at least', 'number', 2)], code: (a, o) => `HasHearts(${o.s(a.person)}, ${o.i(a.hearts)})` },
   { kind: 'inplace', name: 'The player is in a place', group: 'Check', args: [arg('place', 'Place', 'place', 'Town')], code: (a, o) => `PlayerIn(${o.s(a.place)})` },
   { kind: 'onquest', name: 'The player is on a quest', group: 'Check', args: [arg('quest', 'Quest', 'quest', '')], code: (a, o) => `OnQuestNow(${o.s(a.quest)})` },
   { kind: 'didquest', name: 'The player has finished a quest', group: 'Check', args: [arg('quest', 'Quest', 'quest', '')], code: (a, o) => `FinishedQuest(${o.s(a.quest)})` },
-  { kind: 'skill', name: 'The player is skilled enough', group: 'Check', args: [arg('skill', 'Skill', 'skill', 'Farming'), arg('level', 'Level, at least', 'number', 5)], code: (a, o) => `HasSkill(${o.s(a.skill)}, ${o.n(a.level)})` },
+  { kind: 'skill', name: 'The player is skilled enough', group: 'Check', args: [arg('skill', 'Skill', 'skill', 'Farming'), arg('level', 'Level, at least', 'number', 5)], code: (a, o) => `HasSkill(${o.s(a.skill)}, ${o.i(a.level)})` },
   { kind: 'flag', name: 'Something was remembered', group: 'Check', args: [arg('flag', 'Name', 'text', 'gate open')], code: (a, o) => `Remembers(${o.s(a.flag)})` },
   { kind: 'noflag', name: "Something wasn't remembered", group: 'Check', args: [arg('flag', 'Name', 'text', 'gate open')], code: (a, o) => `!Remembers(${o.s(a.flag)})` },
   { kind: 'query', name: "One of the game's own checks", group: 'Check', args: [arg('query', 'Game state query', 'text', 'PLAYER_FARMING_LEVEL Current 5')], code: (a, o) => `GameCheck(${o.s(a.query)})` },
@@ -59,25 +59,25 @@ export const ACTIONS: Card[] = [
   { kind: 'ask', name: 'Ask the player', group: 'Talk', branch: ['yes', 'no'], args: [arg('text', 'Question', 'long', 'Drink from the spring?'), arg('yes', 'First answer', 'text', 'Yes'), arg('no', 'Second answer', 'text', 'No')], code: (a, o) => `${CLEAR}var ${ANSWER} = Ask(${o.t(a.text)}, ${o.t(a.yes)}, ${o.t(a.no)});\nyield return () => ${ANSWER}.Ready;` },
   { kind: 'if', name: 'Check something', group: 'Order', branch: ['If so', 'If not'], args: [], code: () => '' },
   { kind: 'wait', name: 'Wait', group: 'Order', args: [arg('seconds', 'Seconds', 'number', 1)], code: (a, o) => `yield return Seconds(${o.n(a.seconds)});` },
-  { kind: 'give', name: 'Give an item', group: 'Player', args: [arg('item', 'Item', 'item', '(O)24'), arg('count', 'How many', 'number', 1)], code: (a, o) => `${CLEAR}GiveItem(${o.s(a.item)}, ${o.n(a.count)});` },
-  { kind: 'take', name: 'Take an item', group: 'Player', args: [arg('item', 'Item', 'item', '(O)24'), arg('count', 'How many', 'number', 1)], code: (a, o) => `TakeItem(${o.s(a.item)}, ${o.n(a.count)});` },
-  { kind: 'gold', name: 'Give or take gold', group: 'Player', args: [arg('gold', 'Gold, or a minus number to take it', 'number', 100)], code: (a, o) => `ChangeMoney(${o.n(a.gold)});` },
-  { kind: 'heal', name: 'Change health and energy', group: 'Player', args: [arg('health', 'Health', 'number', 50), arg('energy', 'Energy', 'number', 50)], code: (a, o) => `Heal(${o.n(a.health)}, ${o.n(a.energy)});` },
+  { kind: 'give', name: 'Give an item', group: 'Player', args: [arg('item', 'Item', 'item', '(O)24'), arg('count', 'How many', 'number', 1)], code: (a, o) => `${CLEAR}GiveItem(${o.s(a.item)}, ${o.i(a.count)});` },
+  { kind: 'take', name: 'Take an item', group: 'Player', args: [arg('item', 'Item', 'item', '(O)24'), arg('count', 'How many', 'number', 1)], code: (a, o) => `TakeItem(${o.s(a.item)}, ${o.i(a.count)});` },
+  { kind: 'gold', name: 'Give or take gold', group: 'Player', args: [arg('gold', 'Gold, or a minus number to take it', 'number', 100)], code: (a, o) => `ChangeMoney(${o.i(a.gold)});` },
+  { kind: 'heal', name: 'Change health and energy', group: 'Player', args: [arg('health', 'Health', 'number', 50), arg('energy', 'Energy', 'number', 50)], code: (a, o) => `Heal(${o.i(a.health)}, ${o.i(a.energy)});` },
   { kind: 'buff', name: 'Give a temporary boost', group: 'Player', args: [arg('buff', 'Boost', 'buff', 'Speed'), arg('amount', 'Amount', 'number', 1), arg('seconds', 'Lasts, in seconds', 'number', 60)], code: (a, o) => `Boost(${o.s(a.buff)}, ${o.n(a.amount)}, ${o.n(a.seconds)});` },
-  { kind: 'warp', name: 'Move the player', group: 'Player', args: spot, code: (a, o) => `MovePlayer(${o.s(a.place)}, ${o.n(a.x)}, ${o.n(a.y)});\nyield return Arrived;` },
-  { kind: 'friend', name: 'Change friendship', group: 'People', args: [arg('person', 'Person', 'person', 'Abigail'), arg('points', 'Points (250 is one heart)', 'number', 50)], code: (a, o) => `ChangeFriendship(${o.s(a.person)}, ${o.n(a.points)});` },
+  { kind: 'warp', name: 'Move the player', group: 'Player', args: spot, code: (a, o) => `MovePlayer(${o.s(a.place)}, ${o.i(a.x)}, ${o.i(a.y)});\nyield return Arrived;` },
+  { kind: 'friend', name: 'Change friendship', group: 'People', args: [arg('person', 'Person', 'person', 'Abigail'), arg('points', 'Points (250 is one heart)', 'number', 50)], code: (a, o) => `ChangeFriendship(${o.s(a.person)}, ${o.i(a.points)});` },
   { kind: 'letter', name: 'Send a letter for tomorrow', group: 'People', args: [arg('letter', 'Letter', 'letter', '')], code: (a, o) => `SendLetter(${o.s(a.letter)});` },
   { kind: 'scene', name: 'Play a cutscene', group: 'People', args: [arg('scene', 'Cutscene', 'scene', '')], code: (a, o) => `PlayCutscene(${o.s(a.scene)});\nyield return SceneOver;` },
   { kind: 'startquest', name: 'Start a quest', group: 'Quests', args: [arg('quest', 'Quest', 'quest', '')], code: (a, o) => `StartQuest(${o.s(a.quest)});` },
   { kind: 'endquest', name: 'Finish a quest', group: 'Quests', args: [arg('quest', 'Quest', 'quest', '')], code: (a, o) => `EndQuest(${o.s(a.quest)});` },
   { kind: 'learn', name: 'Teach a recipe', group: 'Player', args: [arg('recipe', 'Recipe', 'recipe', '')], code: (a, o) => `LearnRecipe(${o.s(a.recipe)});` },
-  { kind: 'xp', name: 'Give skill experience', group: 'Player', args: [arg('skill', 'Skill', 'skill', 'Farming'), arg('points', 'Points', 'number', 50)], code: (a, o) => `GiveExperience(${o.s(a.skill)}, ${o.n(a.points)});` },
+  { kind: 'xp', name: 'Give skill experience', group: 'Player', args: [arg('skill', 'Skill', 'skill', 'Farming'), arg('points', 'Points', 'number', 50)], code: (a, o) => `GiveExperience(${o.s(a.skill)}, ${o.i(a.points)});` },
   { kind: 'shop', name: 'Open a shop', group: 'People', args: [arg('shop', 'Shop', 'shop', 'SeedShop')], code: (a, o) => `${CLEAR}OpenShop(${o.s(a.shop)});\nyield return BoxClosed;` },
   { kind: 'music', name: 'Change the music here', group: 'World', args: [arg('music', 'Music', 'music', 'playful')], code: (a, o) => `ChangeMusic(${o.s(a.music)});` },
-  { kind: 'spawn', name: 'Bring in enemies', group: 'World', args: [arg('monster', 'Enemy', 'monster', 'Green Slime'), arg('count', 'How many', 'number', 1), ...spot], code: (a, o) => `SpawnEnemies(${o.s(a.monster)}, ${o.n(a.count)}, ${o.s(a.place)}, ${o.n(a.x)}, ${o.n(a.y)});` },
-  { kind: 'drop', name: 'Drop an item on the ground', group: 'World', args: [arg('item', 'Item', 'item', '(O)24'), ...spot], code: (a, o) => `DropItem(${o.s(a.item)}, ${o.s(a.place)}, ${o.n(a.x)}, ${o.n(a.y)});` },
-  { kind: 'open', name: 'Clear a blocked tile', group: 'World', args: spot, code: (a, o) => `ClearTile(${o.s(a.place)}, ${o.n(a.x)}, ${o.n(a.y)});` },
-  { kind: 'explode', name: 'Explosion', group: 'World', args: [...spot, arg('size', 'Size', 'number', 3)], code: (a, o) => `Explode(${o.s(a.place)}, ${o.n(a.x)}, ${o.n(a.y)}, ${o.n(a.size)});` },
+  { kind: 'spawn', name: 'Bring in enemies', group: 'World', args: [arg('monster', 'Enemy', 'monster', 'Green Slime'), arg('count', 'How many', 'number', 1), ...spot], code: (a, o) => `SpawnEnemies(${o.s(a.monster)}, ${o.i(a.count)}, ${o.s(a.place)}, ${o.i(a.x)}, ${o.i(a.y)});` },
+  { kind: 'drop', name: 'Drop an item on the ground', group: 'World', args: [arg('item', 'Item', 'item', '(O)24'), ...spot], code: (a, o) => `DropItem(${o.s(a.item)}, ${o.s(a.place)}, ${o.i(a.x)}, ${o.i(a.y)});` },
+  { kind: 'open', name: 'Clear a blocked tile', group: 'World', args: spot, code: (a, o) => `ClearTile(${o.s(a.place)}, ${o.i(a.x)}, ${o.i(a.y)});` },
+  { kind: 'explode', name: 'Explosion', group: 'World', args: [...spot, arg('size', 'Size', 'number', 3)], code: (a, o) => `Explode(${o.s(a.place)}, ${o.i(a.x)}, ${o.i(a.y)}, ${o.i(a.size)});` },
   { kind: 'rain', name: "Set tomorrow's weather", group: 'World', args: [arg('weather', 'Weather', 'weather', 'Rain')], code: (a, o) => `SetWeather(${o.s(a.weather)});` },
   { kind: 'sound', name: 'Play a sound', group: 'World', args: [arg('sound', 'Sound', 'sound', 'yoba')], code: (a, o) => `PlaySound(${o.s(a.sound)});` },
   { kind: 'remember', name: 'Remember something', group: 'Order', args: [arg('flag', 'Name', 'text', 'gate open')], code: (a, o) => `Remember(${o.s(a.flag)});` },
@@ -94,7 +94,7 @@ export const allSteps = (list: Step[]): Step[] => list.flatMap(s => [s, ...allSt
 
 /** What still has to be filled in, in the player's words. */
 export function problems(b: Blueprint): string[] {
-  const out: string[] = [], look = (s: Step, list: Card[]) => { const c = findCard(s.kind, list); for (const a of c?.args ?? []) if (!a.optional && a.type !== 'check' && (s.args[a.name] === '' || s.args[a.name] == null)) out.push(`"${c!.name}" needs: ${a.label.toLowerCase()}`); };
+  const out: string[] = [], look = (s: Step, list: Card[]) => { const c = findCard(s.kind, list); if (!c) { out.push(`This editor doesn't know the card "${s.kind}". Update the editor, or take the card away`); return; } for (const a of c.args) if (!a.optional && a.type !== 'check' && (s.args[a.name] === '' || s.args[a.name] == null)) out.push(`"${c.name}" needs: ${a.label.toLowerCase()}`); };
   look(b.when, TRIGGERS); b.only.forEach(s => look(s, CHECKS));
   for (const s of allSteps(b.steps)) { if (s.kind === 'if') { const c = findCard(String(s.args.check ?? ''), CHECKS); if (c) look({ ...s, kind: c.kind }, CHECKS); else out.push('"Check something" needs a check'); } else look(s, ACTIONS); }
   if (!b.steps.length) out.push('Nothing happens yet. Add a card under "Then"');
@@ -103,6 +103,7 @@ export function problems(b: Blueprint): string[] {
 
 export const quote = (v: unknown) => '"' + String(v ?? '').replace(/[\\"]/g, '\\$&').replace(/\n/g, '\\n').replace(/[^\x20-\x7e]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0')) + '"';
 const number = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? String(Math.round(n * 1000) / 1000) : '0'; };
+const whole = (v: unknown) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? String(Math.max(-2e9, Math.min(2e9, n))) : '0'; };
 const comment = (s: string) => s.replace(/[\r\n\u0085\u2028\u2029]+/g, ' ');
 const pad = (s: string, by: string) => s.split('\n').map(l => l && by + l).join('\n');
 
@@ -113,12 +114,15 @@ export const questRewards = (p: Project) => Object.entries(p.rewards ?? {}).filt
 const ownHunt = (p: Project) => Object.values(p.data['Data/Quests'] ?? {}).some(q => typeof q === 'string' && q.startsWith('Monster/') && q.split('/')[4]?.startsWith(MOD));
 export const needsCode = (p: Project) => !!(p.placed?.length || p.blueprints?.some(b => b.on) || questRewards(p).length || ownHunt(p));
 
+/** Whether somebody wrote C# into this project by hand. */
+export const hasOwnCode = (p: Project) => !!p.blueprints?.some(b => allSteps(b.steps).some(s => s.kind === 'code' && String(s.args.code ?? '').trim()));
+
 /** Turns blueprints into readable C#. */
 export function toCSharp(p: Project, keyOf?: Map<string, string>): string {
-  const lit = (v: unknown) => quote(String(v ?? '').replaceAll(MOD, p.uniqueId)), said = (v: unknown) => { const k = keyOf?.get(keyFor(String(v ?? ''))); return k ? `T(${quote(k)})` : lit(v); }, active = (p.blueprints ?? []).filter(b => b.on);
+  const lit = (v: unknown) => quote(String(v ?? '').replaceAll(MOD, p.uniqueId)), said = (v: unknown) => { const k = keyOf?.get(keyFor(String(v ?? ''))); return k ? `T(${quote(k)})` : lit(v); }, active = (p.blueprints ?? []).filter(b => b.on && findCard(b.when.kind, TRIGGERS));
   const methods = active.map((b, i) => {
-    let answers = 0; const out: Out = { s: lit, t: said, n: number, id: () => b.id };
-    const check = (s: Step) => findCard(s.kind, CHECKS)!.code(s.args, out);
+    let answers = 0; const out: Out = { s: lit, t: said, n: number, i: whole, id: () => b.id };
+    const check = (s: Step) => findCard(s.kind, CHECKS)?.code(s.args, out) ?? 'false'; // a check nobody understands must not pass
     const body = (list: Step[], by: string): string => list.map(s => {
       const c = findCard(s.kind, ACTIONS); if (!c) return '';
       if (s.kind === 'code') return `#line 1 "Your C# in ${b.name.replace(/[^\w .,!?'-]+/g, ' ').trim()}"\n${c.code(s.args, out)}\n#line default\n`;
@@ -129,7 +133,7 @@ export function toCSharp(p: Project, keyOf?: Map<string, string>): string {
       return pad(text, by);
     }).join('');
     // "never before" and "not today" remember that they passed, so they have to be asked last
-    const only = [...b.only].sort((x, y) => +/^(once|daily)$/.test(x.kind) - +/^(once|daily)$/.test(y.kind)).filter(s => findCard(s.kind, CHECKS)), trigger = findCard(b.when.kind, TRIGGERS)!;
+    const only = [...b.only].sort((x, y) => +/^(once|daily)$/.test(x.kind) - +/^(once|daily)$/.test(y.kind)), trigger = findCard(b.when.kind, TRIGGERS)!;
     const reg = trigger.code(b.when.args, out).replace(GO, () => only.length ? `() => { if (${only.map(check).join(' && ')}) Run(Blueprint${i + 1}()); }` : `() => Run(Blueprint${i + 1}())`);
     return { reg, name: comment(b.name), text: `    // ${comment(b.name)}\n    private IEnumerable<Func<bool>> Blueprint${i + 1}()\n    {\n${body(b.steps, '        ')}        yield break;\n    }\n` };
   });

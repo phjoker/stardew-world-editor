@@ -1,7 +1,7 @@
 // Turns a project into a Content Patcher mod. Only differences from the original game are written.
-import type { Json, JsonObject, Layer, MapDoc, Project } from './model.ts';
+import type { Json, JsonObject, Layer, MapDoc, Project, Step } from './model.ts';
 import { MOD, formatWarp, isNewMap, parseWarps, same, sheetOf } from './model.ts';
-import { allSteps, needsCode, problems, questRewards } from './blueprints.ts';
+import { ACTIONS, CHECKS, TRIGGERS, allSteps, findCard, needsCode, problems, questRewards, type ArgType } from './blueprints.ts';
 import { keyFor, languageFiles, visitEntry } from './translate.ts';
 import { publicProps } from './terrain.ts';
 import { toTmx } from './tmx.ts';
@@ -24,7 +24,12 @@ export interface ExportSource {
 }
 export interface ExportResult { files: Record<string, string | Uint8Array>; warnings: string[]; /** How many Content Patcher changes there are. */ changes: number; /** Files for the compiled half of the mod. */ codeFiles: Record<string, string>; /** Other mods that players must have. */ needs: string[]; /** Names of translated text. */ keyOf?: Map<string, string> }
 
-const file = (asset: string) => asset.replace(`${MOD}/`, '').replace(`${MOD}_`, '').replace(/^Mods\//, '').replace(/[^A-Za-z0-9._-]+/g, '_');
+const file = (asset: string) => asset.replace(`${MOD}/`, '').replace(`${MOD}_`, '').replace(/^Mods\//, '').replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 100);
+/** Gives every asset a file name of its own. Capital letters don't count, because they don't on Windows and macOS. */
+function namer(taken: Iterable<string> = []) {
+  const used = new Set([...taken].map(s => s.toLowerCase())), names = new Map<string, string>();
+  return (asset: string) => { const hit = names.get(asset); if (hit) return hit; const base = file(asset); let name = base; for (let n = 2; used.has(name.toLowerCase()); n++) name = `${base}_${n}`; used.add(name.toLowerCase()); names.set(asset, name); return name; };
+}
 const isObj = (v: unknown): v is JsonObject => !!v && typeof v === 'object' && !Array.isArray(v);
 const hasIds = (v: Json | undefined): v is JsonObject[] => Array.isArray(v) && v.length > 0 && v.every(e => isObj(e) && typeof e.Id === 'string') && new Set(v.map(e => (e as JsonObject).Id)).size === v.length;
 const dropNulls = (v: Json): Json => Array.isArray(v) ? v.map(dropNulls) : isObj(v) ? Object.fromEntries(Object.entries(v).filter(([, x]) => x !== null).map(([k, x]) => [k, dropNulls(x)])) : v;
@@ -45,13 +50,15 @@ export function exportProject(p: Project, src: ExportSource): ExportResult {
   // --- art ---
   const mapSheets = new Set<string>();
   for (const asset of p.maps) for (const s of src.map(asset).sheets) mapSheets.add(s.image);
+  // the game looks beside a map for its pictures first, so ours can't be called "paths" when the map also uses the game's
+  const artFile = namer(), mapName = namer(), sheetFile = namer([...mapSheets].filter(s => !s.includes(MOD)).map(s => s.replace(/^Maps\//, '')));
   for (const [asset, info] of Object.entries(p.textures)) {
     const now = src.texture(asset), old = info.isNew ? null : src.originalTexture(asset);
-    const path = `assets/art/${file(asset)}.png`;
+    const path = `assets/art/${artFile(asset)}.png`;
     if (!old) {
       files[path] = src.encodePng(now);
       changes.push({ LogName: `Add art ${asset}`, Action: 'Load', Target: asset, FromFile: path });
-      if (mapSheets.has(asset)) files[`assets/maps/${file(asset)}.png`] = files[path];
+      if (mapSheets.has(asset) && asset.includes(MOD)) files[`assets/maps/${sheetFile(asset)}.png`] = files[path];
       continue;
     }
     const areas = changedAreas(old, now);
@@ -64,11 +71,11 @@ export function exportProject(p: Project, src: ExportSource): ExportResult {
   }
 
   // --- maps ---
-  const image = (img: string) => img.includes(MOD) ? `${file(img)}.png` : `${img.replace(/^Maps\//, '')}.png`;
+  const image = (img: string) => img.includes(MOD) ? `${sheetFile(img)}.png` : `${img.replace(/^Maps\//, '')}.png`;
   const tmx = (d: MapDoc) => literal(toTmx(d, image, src.textureSize));
   for (const asset of p.maps) {
     const doc = src.map(asset), old = isNewMap(asset) ? null : src.originalMap(asset);
-    const path = `assets/maps/${file(asset)}.tmx`;
+    const path = `assets/maps/${mapName(asset)}.tmx`;
     if (!old) {
       const d: MapDoc = { ...doc, props: { ...doc.props }, sheets: usedSheets(doc) };
       const objects = doc.layers.find(l => l.id === 'Paths');
@@ -202,6 +209,30 @@ export function changedAreas(old: Pixels, now: Pixels, cell = 16) {
   return out;
 }
 
+const plainName = (id: string) => id.replaceAll(`${MOD}_`, '').replaceAll(`${MOD}/`, '').replace(/([a-z0-9])([A-Z])/g, '$1 $2');
+/** Things this mod still uses after they were deleted from it. */
+export function missing(p: Project, src: Pick<ExportSource, 'map'>): string[] {
+  const have = new Set(Object.keys(p.areas).map(k => `${MOD}_${k}`)), gone = new Map<string, Set<string>>();
+  for (const [a, e] of Object.entries(p.data)) for (const [k, v] of Object.entries(e)) if (v !== null) have.add(a.startsWith('Data/Events/') ? k.split('/')[0] : k);
+  const pictures = new Set(Object.keys(p.textures).map(t => t.toLowerCase())), add = (id: string, where: string) => { gone.set(id, (gone.get(id) ?? new Set()).add(where)); };
+  const look = (text: string, where: string) => { for (const [id] of text.matchAll(/\{\{ModId\}\}_[A-Za-z0-9_]+/g)) if (!have.has(id)) add(id, where); };
+  // notes a mod makes for itself, which don't have to exist anywhere
+  const own = /^(Id|CustomFields|ModData)$|Conditions?$|Tags?$/, flags = /^(mail|mailReceived|addMailReceived|removeMailReceived|addConversationTopic|removeConversationTopic|eventSeen|quickQuestion|question|action|message|end) /i;
+  const walk = (v: Json, where: string) => {
+    if (typeof v === 'string') { const pic = v.replace(/\\/g, '/'); if (pic.startsWith(`Mods/${MOD}/`) && /^[\w/{}. -]+$/.test(pic)) { if (!pictures.has(pic.toLowerCase())) add(pic, where); } else look(v, where); }
+    else if (Array.isArray(v)) for (const x of v) walk(x, where); else if (isObj(v)) for (const [k, x] of Object.entries(v)) if (!own.test(k)) walk(x, where);
+  };
+  for (const [a, e] of Object.entries(p.data)) for (const [k, v] of Object.entries(e)) {
+    const where = `${plainName(a.replace(/^(Data|Characters)\//, '').replace(/\/.*/, ''))}: ${plainName((a.startsWith('Data/Events/') || a.startsWith('Characters/') ? a.split('/').pop()! + ' ' : '') + k.split('/')[0])}`;
+    if (a.startsWith('Data/Events/') && typeof v === 'string') { for (const c of v.split('/')) if (!flags.test(c)) look(c, where); } else if (a !== 'Data/TriggerActions') walk(v, where);
+  }
+  for (const m of p.maps) { const d = src.map(m), where = plainName(p.areas[m.slice(`Maps/${MOD}_`.length)]?.displayName ?? m.slice(5)); for (const w of parseWarps(d.props.Warp)) look(w.to, `the exits of ${where}`); for (const l of d.layers) for (const t of Object.values(l.props)) for (const v of [t.Action, t.TouchAction]) if (v && /^(\w*Warp\w*|OpenShop) /.test(v)) look(v, `a tile in ${where}`); }
+  for (const t of p.placed ?? []) { look(t.location, 'things you placed'); look(t.ref, 'things you placed'); }
+  for (const [id, r] of Object.entries(p.rewards ?? {})) if (have.has(id) || !id.startsWith(MOD)) for (const x of [...r.items.map(i => i.id), r.person, r.letter]) if (x) look(x, `the reward for ${plainName(id)}`);
+  const kinds: ArgType[] = ['item', 'person', 'place', 'monster', 'scene', 'letter', 'quest', 'shop', 'recipe'], cards = [...TRIGGERS, ...CHECKS, ...ACTIONS];
+  for (const b of p.blueprints ?? []) if (b.on) for (const s of allSteps([b.when, ...b.only, ...b.steps]) as Step[]) for (const a of findCard(s.kind === 'if' ? String(s.args.check) : s.kind, cards)?.args ?? []) if (kinds.includes(a.type)) look(String(s.args[a.name] ?? ''), `the blueprint ${b.name}`);
+  return [...gone].map(([id, at]) => { const l = [...at]; return `"${plainName(id.replace(/^Mods\//, ''))}" isn't in this mod any more, but it's still used in ${l.slice(0, 3).join(', ')}${l.length > 3 ? ` and ${l.length - 3} more` : ''}.`; });
+}
 /** Problems a player would hit in game. */
 function check(p: Project, src: ExportSource): string[] {
   const out: string[] = [], reach = new Set<string>();
@@ -213,6 +244,7 @@ function check(p: Project, src: ExportSource): string[] {
   }
   for (const b of p.blueprints ?? []) if (b.on) for (const w of new Set(problems(b))) out.push(`Blueprint "${b.name}": ${w}.`);
   for (const id of Object.keys(p.monsters ?? {})) if (p.data['Data/Monsters']?.[id] && !p.textures[`Characters/Monsters/${id}`]) out.push(`The enemy "${id.replace(`${MOD}_`, '')}" has no picture of its own, so it looks like the enemy it was made from.`);
+  out.push(...missing(p, src));
   const copies = Object.entries(p.textures).filter(([, t]) => t.copied).map(([a]) => a.split('/').pop()!.replace(`${MOD}_`, ''));
   if (copies.length) out.push(`${copies.length === 1 ? 'This picture is' : 'These pictures are'} still the game's own art: ${copies.join(', ')}. Draw your own before you share the mod.`);
   for (const b of p.blueprints ?? []) if (b.on) for (const s of allSteps(b.steps)) if (s.kind === 'warp') reach.add(String(s.args.place));

@@ -26,6 +26,10 @@ export interface Project {
   /** New enemies, each with the original enemy whose behaviour it borrows. */
   monsters?: Record<string, string>;
   blueprints?: Blueprint[];
+  /** Came from a file and has C# in it that nobody here has agreed to run yet. */
+  unchecked?: boolean;
+  /** Unique IDs this mod had before, so folders made under them are still known to be ours. */
+  formerIds?: string[];
   /** Page number on Nexus Mods, so players hear about updates. */
   nexus?: string;
   /** Goes up by one with every save, so two open tabs can't overwrite each other. */

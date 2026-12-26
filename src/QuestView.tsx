@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { JsonObject, QuestReward } from '../shared/model.ts';
 import { MOD, slug } from '../shared/model.ts';
 import { QUEST_KINDS, letterId, letterText, newQuest, nextId, parseQuest, questText, readStart, startEntry, startId, type Quest, type QuestArg, type Start } from '../shared/quests.ts';
-import { S, ask, changed, entry, keys, label, loadData, notify, original, setEntry, setList, together, useStore } from './store.ts';
+import { S, ask, changed, entry, idTaken, keys, label, loadData, notify, original, setEntry, setList, together, useStore } from './store.ts';
 import { Choose, ItemPick, SEASONS, enemies, letters, people, pickTile, places, quests } from './pickers.tsx';
 import { Dialog, Search } from './ui.tsx';
 
@@ -49,7 +49,7 @@ function Input({ type, label: l, value, onChange }: { type: QuestArg; label: str
 }
 export function Num({ label: l, value, min, max, onChange }: { label: string; value: number; min: number; max: number; onChange: (v: number) => void }) { const [draft, setDraft] = useState<string | null>(null); return <input className="tiny" type="number" aria-label={l} min={min} max={max} value={draft ?? value} onChange={e => { setDraft(e.target.value); const n = Math.round(+e.target.value); if (e.target.value !== '' && n >= min && n <= max) onChange(n); }} onBlur={() => setDraft(null)} />; }
 function NewQuest({ close }: { close: () => void }) {
-  const [name, setName] = useState(''), [type, setType] = useState('ItemDelivery'), id = `${MOD}_${slug(name)}`, taken = entry(Q, id) !== undefined;
+  const [name, setName] = useState(''), [type, setType] = useState('ItemDelivery'), id = `${MOD}_${slug(name)}`, taken = idTaken(Q, id);
   const create = () => { const q = newQuest(type, name.trim().replace(/\//g, '-')), s: Start = { ...readStart(id, undefined, undefined), how: 'letter' }; together('data', () => { setEntry(Q, id, questText(q)); setEntry(T, startId(id), startEntry(id, s) as JsonObject); setEntry(M, letterId(id), letterText(id, q.title, s.letter)); }); S.quest = id; close(); notify(); };
   return <Dialog title="New quest" close={close}><label className="field">Title<input autoFocus value={name} onChange={e => setName(e.target.value)} placeholder="Lewis's missing hat" /></label><label className="field">What to do<select value={type} onChange={e => setType(e.target.value)}>{QUEST_KINDS.map(k => <option key={k.type} value={k.type}>{k.name}</option>)}</select></label>{taken && slug(name) && <p className="bad">You already have a quest with that name.</p>}<footer><button onClick={close}>Cancel</button><button className="primary" disabled={!slug(name) || taken} onClick={create}>Create</button></footer></Dialog>;
 }

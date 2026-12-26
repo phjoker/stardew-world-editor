@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { JsonObject } from '../shared/model.ts';
 import { MOD, slug } from '../shared/model.ts';
-import { S, addTexture, ask, changed, entry, getImage, icon, itemInfo, keys, label, loadData, mapOf, mapTitle, newCanvas, notify, original, pretty, setEntry, text, textureExists, textureSize, toast, useStore } from './store.ts';
+import { S, addTexture, ask, changed, entry, getImage, icon, idTaken, itemInfo, keys, label, loadData, mapOf, mapTitle, newCanvas, notify, original, pretty, setEntry, text, textureExists, textureSize, toast, useStore } from './store.ts';
 import { Fields, ItemOptions, blank } from './forms.tsx';
 import { Dialog, IconPic, Search } from './ui.tsx';
 
@@ -73,7 +73,7 @@ function Look({ who, v }: { who: string; v: JsonObject }) {
 }
 
 function NewPerson({ close }: { close: () => void }) {
-  const [name, setName] = useState(''), [like, setLike] = useState('Abigail'), id = `${MOD}_${slug(name)}`, taken = entry('Data/Characters', id) !== undefined;
+  const [name, setName] = useState(''), [like, setLike] = useState('Abigail'), id = `${MOD}_${slug(name)}`, taken = idTaken('Data/Characters', id);
   const create = () => {
     const n = name.trim(), src = entry('Data/Characters', like) as JsonObject;
     setEntry('Data/Characters', id, { ...(blank('CharacterData') as JsonObject), DisplayName: n, Gender: src.Gender, Age: src.Age, BirthSeason: 'Spring', BirthDay: 15, HomeRegion: 'Town', TextureName: (src.TextureName as string) ?? like, Size: src.Size, Home: [{ Id: 'Default', Condition: null, Location: 'Town', Tile: { X: 29, Y: 67 }, Direction: 'down' }] });

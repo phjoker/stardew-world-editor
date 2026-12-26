@@ -41,7 +41,7 @@ public partial class ModEntry : Mod
     public override void Entry(IModHelper helper)
     {
         this.AddBlueprints();
-        helper.Events.GameLoop.DayStarted += (_, _) => { this.PlaceThings(); this.dayStarts.ForEach(go => go()); };
+        helper.Events.GameLoop.DayStarted += (_, _) => { this.PlaceThings(); this.dayStarts.ForEach(go => go()); foreach (var t in this.times) if (t.Time <= 600) t.Go(); }; // the day begins at 6:00, so the clock never moves to it
         helper.Events.GameLoop.DayEnding += (_, _) => { this.running.Value.Clear(); this.RemoveEnemies(); };
         helper.Events.GameLoop.ReturnedToTitle += (_, _) => { this.running.ResetAllScreens(); this.following.ResetAllScreens(); };
         helper.Events.GameLoop.TimeChanged += (_, e) => { foreach (var t in this.times) if (e.OldTime < t.Time && e.NewTime >= t.Time) t.Go(); };
@@ -118,6 +118,8 @@ public partial class ModEntry : Mod
     {
         var hit = this.clicks.Where(t => t.Place == Game1.currentLocation.NameOrUniqueName && t.Tile == tile).ToList();
         if (hit.Any()) { handled(); hit.ForEach(t => t.Go()); return; }
+        // talking, gifts, doors and machines come first, as they do with the game's own items
+        var where = Game1.currentLocation; if (where.isCharacterAtTile(tile.ToVector2()) != null || (where.objects.TryGetValue(tile.ToVector2(), out var thing) && !IsLitter(thing)) || where.isActionableTile(tile.X, tile.Y, Game1.player)) return;
         string held = Game1.player.CurrentItem?.QualifiedItemId;
         foreach (var t in this.uses.Where(t => held != null && held == (ItemRegistry.QualifyItemId(t.Item) ?? t.Item)).ToList()) { handled(); if (t.Spend) Game1.player.reduceActiveItemByOne(); t.Go(); }
     }
@@ -208,10 +210,10 @@ public partial class ModEntry : Mod
     private static void TakeItem(string item, int count) => Game1.player.Items.ReduceId(item, count);
     private static void ChangeMoney(int gold) { if (gold > 0) Game1.playSound("purchase"); Game1.player.Money = Math.Max(0, Game1.player.Money + gold); }
     private static void Heal(int health, int energy) { Game1.player.health = Math.Clamp(Game1.player.health + health, 1, Game1.player.maxHealth); Game1.player.Stamina = Math.Clamp(Game1.player.Stamina + energy, 1, Game1.player.MaxStamina); }
-    private void Boost(string kind, float amount, double seconds)
+    private void Boost(string kind, double amount, double seconds)
     {
         var effects = new BuffEffects();
-        (kind switch { "Luck" => effects.LuckLevel, "Attack" => effects.Attack, "Defense" => effects.Defense, "Farming" => effects.FarmingLevel, "Fishing" => effects.FishingLevel, "Mining" => effects.MiningLevel, "Foraging" => effects.ForagingLevel, "Magnetism" => effects.MagneticRadius, _ => effects.Speed }).Value = amount;
+        (kind switch { "Luck" => effects.LuckLevel, "Attack" => effects.Attack, "Defense" => effects.Defense, "Farming" => effects.FarmingLevel, "Fishing" => effects.FishingLevel, "Mining" => effects.MiningLevel, "Foraging" => effects.ForagingLevel, "Magnetism" => effects.MagneticRadius, _ => effects.Speed }).Value = (float)amount;
         Game1.player.applyBuff(new Buff($"{this.Uid}/{kind}", this.ModManifest.Name, this.ModManifest.Name, (int)(seconds * 1000), effects: effects, displayName: $"{kind} {(amount < 0 ? "" : "+")}{amount}"));
     }
     private static void MovePlayer(string place, int x, int y) { if (place == Game1.currentLocation.NameOrUniqueName) Game1.player.setTileLocation(new Vector2(x, y)); else Game1.warpFarmer(place, x, y, false); }
@@ -287,17 +289,20 @@ public partial class ModEntry : Mod
                 if (Game1.getLocationFromName(t.Location) is not { } where) { this.Monitor.Log($"There is no place called '{t.Location}'.", LogLevel.Warn); continue; }
                 if (t.Kind == "monster") { this.SpawnEnemies(t.Ref, t.Count, t.Location, t.X, t.Y); continue; }
                 string done = $"{this.Uid}/placed/{t.Id}"; var tile = new Vector2(t.X, t.Y);
-                if ((t.Mode != "daily" && where.modData.ContainsKey(done)) || where.objects.ContainsKey(tile)) continue;
+                if (((t.Mode != "daily" || t.Ref.StartsWith("(F)")) && where.modData.ContainsKey(done)) || (where.objects.TryGetValue(tile, out var there) && !IsLitter(there))) continue;
+                where.objects.Remove(tile);
                 if (this.PlaceItem(where, tile, t)) where.modData[done] = "T";
             }
             catch (Exception ex) { this.Monitor.Log($"Couldn't place {t.Ref} in {t.Location}: {ex}", LogLevel.Error); }
         }
     }
+    /// <summary>Weeds, stones and twigs, which the game scatters at random.</summary>
+    private static bool IsLitter(SObject thing) => thing.IsWeeds() || thing.IsTwig() || thing.IsBreakableStone();
     private bool PlaceItem(GameLocation where, Vector2 tile, PlacedThing t)
     {
         var item = ItemRegistry.Create(t.Ref, Math.Max(1, t.Count), allowNull: true);
         if (item == null) { this.Monitor.Log($"There is no item called '{t.Ref}'.", LogLevel.Warn); return false; }
-        if (item is Furniture furniture) { furniture.TileLocation = tile; where.furniture.Add(furniture); return true; }
+        if (item is Furniture furniture && t.Mode != "chest") { furniture.TileLocation = tile; where.furniture.Add(furniture); return true; }
         if (t.Mode == "chest" || item is not SObject thing) { where.objects[tile] = new Chest(new List<Item> { item }, tile); return true; }
         if (t.Mode == "fixed")
         {
