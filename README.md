@@ -23,12 +23,15 @@
 
 Press **Play** and the game opens on a throwaway farm with your mod in it. Keep editing, choose **Send my changes**, and the running game picks them up.
 
-| Make it in the editor | Meet it in the game |
+Each clip starts in the editor. The labels show when it switches to the real game.
+
+![A path, a pond, cliffs and a fenced field are painted onto an empty meadow. Then the farmer runs through the same place in the game, now with a cottage and trees](docs/img/clips/land.gif)
+
+| | |
 |---|---|
-| **Paint the land**<br>![A path, a pond, raised ground and a fence are painted onto an empty meadow](docs/img/clips/land.gif) | <br>![The farmer runs along the painted path, past the bench, to the edge of the pond](docs/img/clips/walk.gif) |
-| **Build a home**<br>![Two rooms with different wallpaper and floors are painted and joined by a doorway](docs/img/clips/room.gif) | <br>![The farmer opens the cottage door and walks through both furnished rooms](docs/img/clips/inside.gif) |
-| **Direct a scene**<br>![The cutscene plays in the editor: Leah speaks, and an answer is chosen](docs/img/clips/scene.gif) | <br>![The same cutscene in the game: Leah greets the farmer and asks what they brought](docs/img/clips/picnic.gif) |
-| **Invent something new**<br>![Cards are added to a blueprint: after 6 pm, ask a question, then give a diamond](docs/img/clips/blueprint.gif) | <br>![At night the farmer steps up to the pond, makes a wish and receives a diamond](docs/img/clips/wish.gif) |
+| **Decorate, and see every season**<br>![A cottage, a bench, a boat and trees are placed, then the place is shown in summer, fall, winter and spring](docs/img/clips/deco.gif) | **Build a home**<br>![Two rooms are painted and furnished. Then the farmer opens the cottage door and walks through them](docs/img/clips/room.gif) |
+| **Draw it yourself**<br>![Two eyes and a mouth are drawn on the parsnip. Then the farmer holds it up in the game](docs/img/clips/art.gif) | **Write what they say**<br>![A new line is typed for Lewis. Then he says it in the game: have you seen my purple shorts?](docs/img/clips/people.gif) |
+| **Direct a scene**<br>![A cutscene plays in the editor. Then the same scene plays in the game: Leah greets the farmer and asks what they brought](docs/img/clips/scene.gif) | **Invent something new**<br>![Cards are added to a blueprint: after 6 pm, ask a question, then give a diamond. Then the farmer makes a wish at the pond at night](docs/img/clips/blueprint.gif) |
 
 [See the clips in full quality ↗](https://phjoker.github.io/stardew-world-editor/#make)
 

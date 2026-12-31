@@ -55,7 +55,8 @@ export interface Step { id: string; kind: string; args: Args; yes?: Step[]; no?:
 export interface Blueprint { id: string; name: string; on: boolean; when: Step; only: Step[]; steps: Step[] }
 
 export interface StampCell { img: string; idx: number; anim?: { interval: number; frames: { img: string; idx: number }[] }; props?: Props }
-export interface Stamp { name: string; w: number; h: number; layers: { id: string; cells: (StampCell | null)[] }[] }
+/** `fixed` keeps a one-layer piece on its own layer. Without it, such a piece goes on the layer being painted. */
+export interface Stamp { name: string; w: number; h: number; fixed?: boolean; layers: { id: string; cells: (StampCell | null)[] }[] }
 
 /** Stands in for the mod's unique ID everywhere inside a project; Content Patcher understands it too. */
 export const MOD = '{{ModId}}';

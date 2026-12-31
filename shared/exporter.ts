@@ -217,14 +217,14 @@ export function missing(p: Project, src: Pick<ExportSource, 'map'>): string[] {
   const pictures = new Set(Object.keys(p.textures).map(t => t.toLowerCase())), add = (id: string, where: string) => { gone.set(id, (gone.get(id) ?? new Set()).add(where)); };
   const look = (text: string, where: string) => { for (const [id] of text.matchAll(/\{\{ModId\}\}_[A-Za-z0-9_]+/g)) if (!have.has(id)) add(id, where); };
   // notes a mod makes for itself, which don't have to exist anywhere
-  const own = /^(Id|CustomFields|ModData)$|Conditions?$|Tags?$/, flags = /^(mail|mailReceived|addMailReceived|removeMailReceived|addConversationTopic|removeConversationTopic|eventSeen|quickQuestion|question|action|message|end) /i;
+  const own = /^(Id|CustomFields|ModData)$|Conditions?$|Tags?$/, flags = /^(mail|mailReceived|addMailReceived|removeMailReceived|addConversationTopic|removeConversationTopic|eventSeen|quickQuestion|question|action|message|end|playerControl) /i;
   const walk = (v: Json, where: string) => {
     if (typeof v === 'string') { const pic = v.replace(/\\/g, '/'); if (pic.startsWith(`Mods/${MOD}/`) && /^[\w/{}. -]+$/.test(pic)) { if (!pictures.has(pic.toLowerCase())) add(pic, where); } else look(v, where); }
     else if (Array.isArray(v)) for (const x of v) walk(x, where); else if (isObj(v)) for (const [k, x] of Object.entries(v)) if (!own.test(k)) walk(x, where);
   };
   for (const [a, e] of Object.entries(p.data)) for (const [k, v] of Object.entries(e)) {
     const where = `${plainName(a.replace(/^(Data|Characters)\//, '').replace(/\/.*/, ''))}: ${plainName((a.startsWith('Data/Events/') || a.startsWith('Characters/') ? a.split('/').pop()! + ' ' : '') + k.split('/')[0])}`;
-    if (a.startsWith('Data/Events/') && typeof v === 'string') { for (const c of v.split('/')) if (!flags.test(c)) look(c, where); } else if (a !== 'Data/TriggerActions') walk(v, where);
+    if (/^Data\/(Events|Festivals)\//.test(a) && typeof v === 'string') { for (const c of v.split('/')) if (!flags.test(c)) look(c, where); } else if (a !== 'Data/TriggerActions') walk(v, where);
   }
   for (const m of p.maps) { const d = src.map(m), where = plainName(p.areas[m.slice(`Maps/${MOD}_`.length)]?.displayName ?? m.slice(5)); for (const w of parseWarps(d.props.Warp)) look(w.to, `the exits of ${where}`); for (const l of d.layers) for (const t of Object.values(l.props)) for (const v of [t.Action, t.TouchAction]) if (v && /^(\w*Warp\w*|OpenShop) /.test(v)) look(v, `a tile in ${where}`); }
   for (const t of p.placed ?? []) { look(t.location, 'things you placed'); look(t.ref, 'things you placed'); }

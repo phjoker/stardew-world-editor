@@ -6,9 +6,11 @@ import path from 'node:path';
 import test, { after } from 'node:test';
 import { ACTIONS, CHECKS, TRIGGERS, hasOwnCode, newStep, problems, toCSharp } from '../shared/blueprints.ts';
 import { exportProject, missing, type ExportSource } from '../shared/exporter.ts';
+import { festivalScene, festivalSetup } from '../shared/festivals.ts';
 import type { Blueprint, JsonObject, MapDoc, Project, Step } from '../shared/model.ts';
 import { MOD } from '../shared/model.ts';
 import { unzip, zip } from '../server/zip.ts';
+import { stampEdits } from '../src/mapengine.ts';
 
 const noGame = { skip: !existsSync(path.join(import.meta.dirname, '../.cache/game/index.json')) };
 const tmp = mkdtempSync(path.join(os.tmpdir(), 'editor-test-')); process.env.PROJECTS_DIR = path.join(tmp, 'projects'); after(() => rmSync(tmp, { recursive: true, force: true }));
@@ -48,6 +50,15 @@ test('things that were deleted but are still used are listed', () => {
     blueprints: [bp({ steps: [card('scene', { scene: `Town/${MOD}_Scene` }), card('give', { item: `(O)${MOD}_Lost` }), card('remember', { flag: `${MOD}_x` })] }), bp({ on: false, steps: [card('give', { item: `(O)${MOD}_Never` })] })],
   }), list = missing(p, { map: () => doc(['Maps/paths'], { Warp: `0 0 ${MOD}_Nowhere 1 1 0 1 ${MOD}_Cave 1 1` }) });
   assert.deepEqual(list.map(l => /^"([^"]+)"/.exec(l)![1]).sort(), ['Ghosty', 'Gone', 'Lost', 'Nowhere']); assert.match(list.find(l => l.startsWith('"Lost"'))!, /Shops: Seed Shop, things you placed, the blueprint Test/);
+});
+test('ready-made scenery keeps its layer, while a copied piece goes where you paint', () => {
+  const d = doc(['Maps/paths']), piece = { name: 'Bench', w: 1, h: 1, layers: [{ id: 'Buildings', cells: [{ img: 'Maps/paths', idx: 3 }] }] };
+  assert.deepEqual(stampEdits(d, piece, 0, 0, 'Back').map(e => e.layer), ['Back']); assert.deepEqual(stampEdits(d, { ...piece, fixed: true }, 0, 0, 'Back').map(e => e.layer), ['Buildings']);
+});
+
+test('a new festival is not reported as using something that was deleted', () => {
+  const scene = { ...festivalScene('event1/-1000 -1000/farmer 0 0 2'), actors: [{ name: 'farmer', x: 5, y: 6, dir: 0 }] }, of = (map: string) => missing(project({ areas: { Cave: { displayName: 'Cave' } }, data: { 'Data/Festivals/FestivalDates': { summer18: 'Kite Day' }, 'Data/Festivals/summer18': { name: 'Kite Day', conditions: 'Town/900 1400', 'set-up': festivalSetup('summer18', scene, map) } } }), { map: () => doc(['Maps/paths']) });
+  assert.deepEqual(of(`${MOD}_Cave`), []); assert.match(of(`${MOD}_Gone`)[0], /^"Gone" isn't in this mod any more/);
 });
 test('every project gets a unique ID and a folder name that works on Windows', noGame, () => {
   const a = store.newProject('Same Name', 'Me'), b = store.newProject('Same Name', 'Me'), c = store.duplicate(a.id), d = store.duplicate(a.id); assert.equal(new Set([a, b, c, d].map(p => p.uniqueId.toLowerCase())).size, 4); assert.deepEqual(store.sharers(a), []);

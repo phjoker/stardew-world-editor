@@ -107,7 +107,7 @@ export function copyArea(d: MapDoc, name: string, x: number, y: number, w: numbe
 export function stampEdits(d: MapDoc, s: Stamp, x: number, y: number, layer?: string): Edit[] {
   const out: Edit[] = [];
   for (const l of s.layers) l.cells.forEach((c, i) => {
-    const v = c && fromCell(d, c); if (v) out.push({ x: x + i % s.w, y: y + Math.floor(i / s.w), layer: s.layers.length === 1 && layer ? layer : l.id, ...v });
+    const v = c && fromCell(d, c); if (v) out.push({ x: x + i % s.w, y: y + Math.floor(i / s.w), layer: s.layers.length === 1 && layer && !s.fixed ? layer : l.id, ...v });
   });
   return out;
 }
