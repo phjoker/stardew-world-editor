@@ -76,6 +76,13 @@ export function sheetOf(doc: MapDoc, gid: number): Sheet | undefined {
   for (const s of doc.sheets) if (gid >= s.first && gid < s.first + s.count) return s;
 }
 
+/** How the game notes that a tile is mirrored or turned: rotation and flip, for every mix of Tiled's marks (1 mirrored, 2 upside down, 4 turned on its corner). */
+const TURNS = ['0 0', '0 1', '0 2', '180 0', '90 2', '90 0', '-90 0', '-90 2'];
+export const turnOf = (p: Props | undefined) => p && ('@Rotation' in p || '@Flip' in p) ? Math.max(0, TURNS.indexOf(`${p['@Rotation'] ?? 0} ${p['@Flip'] ?? 0}`)) : 0;
+export const turned = (turn: number): Props => { const [r, f] = TURNS[turn].split(' '); return turn ? { '@Rotation': r, '@Flip': f } : {}; };
+/** The same notes for a new tile in that spot, which starts out straight. */
+export const straight = ({ '@Rotation': _r, '@Flip': _f, ...rest }: Props): Props => rest;
+
 export function same(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (a == null || b == null) return a == null && b == null;

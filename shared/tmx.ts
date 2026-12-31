@@ -1,6 +1,6 @@
 // Writes maps in the Tiled format (.tmx), which SMAPI and Content Patcher load directly.
 import type { Anim, Layer, MapDoc, Props } from './model.ts';
-import { sheetOf } from './model.ts';
+import { sheetOf, turnOf } from './model.ts';
 import { publicProps } from './terrain.ts';
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/\n/g, '&#10;');
@@ -49,7 +49,7 @@ export function toTmx(doc: MapDoc, imageSource: (image: string) => string, image
     out += ' </tileset>\n';
   }
   for (const l of doc.layers) {
-    const gid = (l2: Layer, i: number) => { const a = l2.anim[i]; return (a && hostOf.get(JSON.stringify(a))) || l2.cells[i]; };
+    const gid = (l2: Layer, i: number) => { const a = l2.anim[i], g = (a && hostOf.get(JSON.stringify(a))) || l2.cells[i], t = g ? turnOf(l2.props[i]) : 0; return g + (t & 1 ? 0x80000000 : 0) + (t & 2 ? 0x40000000 : 0) + (t & 4 ? 0x20000000 : 0); };
     const rows: string[] = [];
     for (let y = 0; y < doc.h; y++) rows.push(Array.from({ length: doc.w }, (_, x) => gid(l, y * doc.w + x)).join(','));
     out += ` <layer id="${nextId++}" name="${esc(l.id)}" width="${doc.w}" height="${doc.h}">\n  <data encoding="csv">\n${rows.join(',\n')}\n</data>\n </layer>\n`;

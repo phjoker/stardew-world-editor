@@ -13,6 +13,7 @@ import { OUTDOOR, TERRAINS, isTerrainTile, paintTerrain, terrainAt } from '../sh
 import { FLOORS, TRIMS, WALLPAPERS, WALLS, isRoomTile, ownAt, ownTemplate, paintOwn, paintRoom, roomAt } from '../shared/rooms.ts';
 import { ITEM_TABLES, freeTexture, itemInfo, newId, record, setList, setPlaced } from './store.ts';
 import { drawCell } from './mapengine.ts';
+import { OpenTiled, saveForTiled } from './Tiled.tsx';
 
 type Tool = 'move' | 'paint' | 'box' | 'fill' | 'erase' | 'copy' | 'exit';
 const TOOLS: { id: Tool; name: string; key: string; hint: string }[] = [
@@ -36,7 +37,7 @@ export function WorldView() {
   const [, tick] = useState(0), refresh = () => tick(n => n + 1);
   const [sel, setSel] = useState<{ x: number; y: number } | null>(null);
   const [exit, setExit] = useState<{ x: number; y: number } | null>(null);
-  const [dialog, setDialog] = useState<'new' | 'size' | null>(null);
+  const [dialog, setDialog] = useState<'new' | 'size' | 'tiled' | null>(null);
   const doc = getMap(S.mapAsset);
   useEffect(() => { setSel(null); }, [S.mapAsset]);
   useEffect(() => {
@@ -53,7 +54,7 @@ export function WorldView() {
   if (doc && !layerOf(doc, ui.layer)) ui.layer = 'Back';
 
   return <div className="world">
-    <MapList onNew={() => setDialog('new')} />
+    <MapList onNew={() => setDialog('new')} onTiled={() => setDialog('tiled')} />
     <main className="stage">
       <div className="toolbar">
         {!S.pick && <div className="seg">{TOOLS.map(t => <button key={t.id} className={ui.tool === t.id ? 'on' : ''} title={`${t.name} (${t.key.toUpperCase()})`} onClick={() => setTool(t.id)}>{t.name}</button>)}</div>}
@@ -75,6 +76,7 @@ export function WorldView() {
     </aside>
     {exit && doc && <ExitDialog doc={doc} asset={S.mapAsset} at={exit} close={() => setExit(null)} />}
     {dialog === 'new' && <NewArea close={() => setDialog(null)} />}
+    {dialog === 'tiled' && <OpenTiled close={() => setDialog(null)} place={placeArea} />}
     {dialog === 'size' && doc && <Resize doc={doc} close={() => setDialog(null)} />}
   </div>;
 }
@@ -83,7 +85,7 @@ export function WorldView() {
 function stopPick() { const p = S.pick!; S.pick = null; if (p.skip) p.skip(); else if (p.back) S.view = p.back; notify(); }
 function openMap(asset: string) { S.mapAsset = asset; notify(); }
 
-function MapList({ onNew }: { onNew: () => void }) {
+function MapList({ onNew, onTiled }: { onNew: () => void; onTiled: () => void }) {
   const [q, setQ] = useState(''), p = S.project!;
   const groups = useMemo(() => {
     const places = new Set(Object.keys(entry('Data/Locations', 'Town') ? S.index.maps : {}).filter(m => keys('Data/Locations').some(k => mapOf(k) === m)));
@@ -95,7 +97,7 @@ function MapList({ onNew }: { onNew: () => void }) {
   const row = (m: string) => <button key={m} className={'row' + (S.mapAsset === m ? ' on' : '')} title={mapTitle(m)} onClick={() => openMap(m)}><span>{mapTitle(m)}</span>{p.maps.includes(m) && !isNewMap(m) && <i className="dot" title="Changed in this mod" />}</button>;
   const group = (title: string, list: string[], open = false) => { const f = list.filter(m => mapTitle(m).toLowerCase().includes(q.toLowerCase())); return f.length > 0 && <details key={title + !!q} open={open || !!q}><summary>{title}<span>{f.length}</span></summary>{f.map(row)}</details>; };
   return <nav className="list">
-    <button className="primary" onClick={onNew}>New area</button>
+    <button className="primary" onClick={onNew}>New area</button><button className="ghost" onClick={onTiled}>Open a Tiled map</button>
     <Search value={q} onChange={setQ} placeholder="Find a map" />
     <div className="scroll">
       {group('Your areas', mine, true)}{group('Changed maps', edited, true)}{group('Places in the valley', groups.places, true)}{group('Other farm types', groups.farms)}{group('Mine levels', groups.mines)}{group('Festivals and variants', groups.other)}
@@ -400,7 +402,7 @@ function Layers({ doc, refresh }: { doc: MapDoc; refresh: () => void }) {
   return <section className="layers"><h4>Layers{missing.length > 0 && <select aria-label="Add layer" value="" onChange={e => { doc.layers.push({ id: e.target.value, visible: true, cells: new Array(doc.w * doc.h).fill(0), anim: {}, props: {} }); ui.layer = e.target.value; markMap(S.mapAsset); refresh(); }}><option value="">Add…</option>{missing.map(l => <option key={l} value={l}>{layerName(l)}</option>)}</select>}</h4>
     {inOrder(doc).reverse().map(l => <div key={l.id} className={'layer' + (ui.layer === l.id ? ' on' : '')} title={l.id}>
       <input type="checkbox" aria-label={`Show ${layerName(l.id)}`} checked={!ui.hidden.has(l.id)} onChange={() => { if (ui.hidden.has(l.id)) ui.hidden.delete(l.id); else ui.hidden.add(l.id); refresh(); }} /><button onClick={() => { ui.layer = l.id; refresh(); }}>{layerName(l.id)}</button></div>)}
-    <button className="ghost" onClick={() => { S.dataAsset = 'Data/Locations'; S.dataKey = locationOf(S.mapAsset); S.view = 'data'; notify(); }}>Fish, forage and music</button>
+    <button className="ghost" onClick={() => { S.dataAsset = 'Data/Locations'; S.dataKey = locationOf(S.mapAsset); S.view = 'data'; notify(); }}>Fish, forage and music</button><button className="ghost" title="A zip with this map and its pictures, to work on in Tiled" onClick={() => saveForTiled(S.mapAsset)}>Save for Tiled</button>
     {S.project!.maps.includes(S.mapAsset) && <button className="danger" onClick={async () => {
       const own = isNewMap(S.mapAsset), a = S.mapAsset; if (await ask({ title: own ? `Delete ${mapTitle(a)}?` : `Put the original ${mapTitle(a)} map back?`, body: own ? "This removes the area from your mod. It can't be undone." : "This removes every change you made to this map. It can't be undone.", ok: own ? 'Delete area' : 'Put it back', danger: true }) === null) return;
       if (own) { delete S.project!.areas[a.slice(`Maps/${MOD}_`.length)]; setEntry('Data/Locations', a.slice(5), undefined); S.project!.placed = S.project!.placed?.filter(t => t.location !== a.slice(5)); S.mapAsset = 'Maps/Town'; } revertMap(a);
@@ -457,6 +459,12 @@ const GROUND: Record<string, { name: string; img: string; idx: number[] }> = {
   grass: { name: 'Grass field', img: 'Maps/spring_outdoorsTileSheet', idx: [175] },
   sand: { name: 'Sandy beach', img: 'Maps/spring_beach', idx: [42] },
 };
+/** Adds a new place to the mod and opens it. Players who get there without an exit arrive at `at`. */
+function placeArea(name: string, d: MapDoc, at: { x: number; y: number }) {
+  const key = slug(name), asset = `Maps/${MOD}_${key}`; S.project!.areas[key] = { displayName: name };
+  setEntry('Data/Locations', `${MOD}_${key}`, { DisplayName: name, DefaultArrivalTile: { X: at.x, Y: at.y }, CreateOnLoad: { MapPath: asset } });
+  setMap(asset, d); openMap(asset); ui.tool = 'move'; toast('Area created. Use Exit to connect it to the rest of the valley.');
+}
 function NewArea({ close }: { close: () => void }) {
   const [name, setName] = useState(''), [from, setFrom] = useState('grass'), [copy, setCopy] = useState('Maps/Woods'), [w, setW] = useState(40), [h, setH] = useState(30), key = slug(name), taken = Object.keys(S.project!.areas).some(k => k.toLowerCase() === key.toLowerCase());
   async function create() {
@@ -468,10 +476,7 @@ function NewArea({ close }: { close: () => void }) {
       if (gnd && s) d.layers[0].cells = d.layers[0].cells.map(() => s.first + gnd.idx[Math.floor(Math.random() * gnd.idx.length)]);
     }
     if (from === 'rooms') { const trims = useSheet(d, TRIMS)!, walls = useSheet(d, WALLS)!, x0 = Math.floor(w / 2) - 4, y0 = Math.floor(h / 2) - 1; for (const e of paintRoom(d, trims.first, walls.first, { wall: 11, floor: 0 }, [...Array.from({ length: 40 }, (_, i) => ({ x: x0 + i % 8, y: y0 + Math.floor(i / 8) })), { x: x0 + 4, y: y0 + 5 }], true)) { const l = d.layers.find(q => q.id === e.layer)!, i = e.y * d.w + e.x; l.cells[i] = e.cell; if (e.props && Object.keys(e.props).length) l.props[i] = e.props; } }
-    const asset = `Maps/${MOD}_${key}`; S.project!.areas[key] = { displayName: name.trim() };
-    const cx = Math.floor(d.w / 2), cy = Math.floor(d.h / 2);
-    setEntry('Data/Locations', `${MOD}_${key}`, { DisplayName: name.trim(), DefaultArrivalTile: { X: cx, Y: cy }, CreateOnLoad: { MapPath: asset } });
-    setMap(asset, d); openMap(asset); close(); ui.tool = 'move'; toast('Area created. Use Exit to connect it to the rest of the valley.');
+    placeArea(name.trim(), d, { x: Math.floor(d.w / 2), y: Math.floor(d.h / 2) }); close();
   }
   return <Dialog title="New area" close={close}>
     <label className="field">Name<input autoFocus value={name} onChange={e => setName(e.target.value)} placeholder="Hidden Grove" /></label>

@@ -10,6 +10,7 @@ import { appHandler } from './app.ts';
 import { NOTICE, buildCode, sources } from './build.ts';
 import { modFolders, play, readModdedGame, refresh, runState, status, stop, type PlayOptions } from './game.ts';
 import { Conflict, backup, binProject, cache, checkFree, checkMap, checkPng, checkProject, checkRev, duplicate, exportSource, importProject, libFile, libOf, listBackups, listProjects, loadProject, mapFile, newProject, openProject, parse, projectDir, projectFiles, removeMod, removeOld, restore, saveProject, sharers, sheetLibrary, stampOf, textureFile, write, writeMod, type Lib } from './store.ts';
+import { forTiled } from './tiled.ts';
 import { unzip, zip } from './zip.ts';
 // @ts-expect-error plain JS module
 import { cacheIsCurrent, runImport } from '../scripts/import.mjs';
@@ -126,6 +127,7 @@ const server = http.createServer(async (req, res) => {
       const download = (name: string) => res.setHeader('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(name)}`);
       if (read && kind === 'projects' && what === 'zip') { const f = zipFile(loadProject(id)); if (existsSync(f)) download(path.basename(f)); return file(f); }
       if (read && kind === 'projects' && what === 'copy') { const body = zip(projectFiles(id)); download(`${fileName(loadProject(id).name)} (editor copy).zip`); res.writeHead(200, { 'content-type': types['.zip'], 'content-length': body.length, 'cache-control': 'no-store' }); return void res.end(body); }
+      if (read && kind === 'projects' && what === 'tiled' && parts.length === 4) { const { name, files } = forTiled(loadProject(id), asset), body = zip(files); download(`${name} for Tiled.zip`); res.writeHead(200, { 'content-type': types['.zip'], 'content-length': body.length, 'cache-control': 'no-store' }); return void res.end(body); }
       const r = route(method, parts); return send(200, await r.run(req, r.args, url));
     }
     if (area === 'lib' && read) { const [, , l, stamp, ...rest] = url.pathname.split('/'), which: Lib = l === 'mods' ? 'mods' : 'game'; return file(libFile(which, rest.map(decodeURIComponent).join('/')), stampOf(which) === stamp ? KEEP : 'no-store'); }

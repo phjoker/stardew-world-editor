@@ -1,5 +1,6 @@
 // Terrain that joins itself up. Tables were checked against how often the game's own maps use each tile.
 import type { Layer, MapDoc, Props } from './model.ts';
+import { straight } from './model.ts';
 
 export const OUTDOOR = 'Maps/spring_outdoorsTileSheet';
 export interface TerrainEdit { x: number; y: number; layer: string; cell: number; props?: Props }
@@ -43,7 +44,7 @@ export function paintTerrain(d: MapDoc, first: number, id: string, points: { x: 
   const raw = (l: string, x: number, y: number) => inside(x, y) ? out.get(`${l},${x},${y}`)?.cell ?? layers.get(l)?.cells[y * d.w + x] ?? 0 : 0;
   const idx = (l: string, x: number, y: number) => { const c = raw(l, x, y); return c >= first && c < first + 1975 ? c - first : -1; };
   const props = (l: string, x: number, y: number): Props => inside(x, y) ? (out.has(`${l},${x},${y}`) ? out.get(`${l},${x},${y}`)!.props : layers.get(l)?.props[y * d.w + x]) ?? {} : {};
-  const set = (l: string, x: number, y: number, tile: number, p?: Props) => { if (inside(x, y)) out.set(`${l},${x},${y}`, { x, y, layer: l, cell: tile <= 0 ? 0 : first + tile, props: p ?? marks(props(l, x, y)) }); };
+  const set = (l: string, x: number, y: number, tile: number, p?: Props) => { if (inside(x, y)) out.set(`${l},${x},${y}`, { x, y, layer: l, cell: tile <= 0 ? 0 : first + tile, props: straight(p ?? marks(props(l, x, y))) }); };
   const pick = (list: number[], x: number, y: number) => list[Math.abs((x * 73856093) ^ (y * 19349663)) % list.length];
 
   if (id in BLEND) blend(); else if (id === 'fence') fence(); else cliff();

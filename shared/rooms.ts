@@ -1,5 +1,6 @@
 // Indoor rooms: paint a floor, and its walls, trim and dark edges follow. Also ground made from the user's own tiles.
 import type { MapDoc, OwnTerrain, Props } from './model.ts';
+import { straight } from './model.ts';
 import type { TerrainEdit } from './terrain.ts';
 
 export const TRIMS = 'Maps/townInterior', WALLS = 'Maps/walls_and_floors';
@@ -39,7 +40,7 @@ export function paintRoom(d: MapDoc, trims: number, walls: number, style: { wall
       else if (inside(x + 1, y + 1)) t = 9; else if (inside(x - 1, y + 1)) t = 11;
       if (t >= 0) { m = 'room-wall'; solid = t; if (t) front = t; } else if (!/^room/.test(was)) continue;
     }
-    const { '@terrain': _, ...rest } = back?.props[i] ?? {}, props: Props = m ? { ...rest, '@terrain': m } : rest;
+    const { '@terrain': _, ...rest } = straight(back?.props[i] ?? {}), props: Props = m ? { ...rest, '@terrain': m } : rest;
     out.set(`Back,${x},${y}`, { x, y, layer: 'Back', cell: ground, props });
     // furniture and pictures the user put here stay where they are
     const put = (id: string, first: number, tile: number) => { const now = layer(id)?.cells[i] ?? 0, ours = !now || (now >= trims && isRoomTile(TRIMS, now - trims) && now < trims + 2000) || (id === 'Buildings' && now >= walls && now < walls + 336 && /^room/.test(was)); if (ours) out.set(`${id},${x},${y}`, { x, y, layer: id, cell: tile < 0 ? 0 : first + tile }); };

@@ -1,6 +1,6 @@
 // Turns a project into a Content Patcher mod. Only differences from the original game are written.
 import type { Json, JsonObject, Layer, MapDoc, Project, Step } from './model.ts';
-import { MOD, formatWarp, isNewMap, parseWarps, same, sheetOf } from './model.ts';
+import { MOD, formatWarp, isNewMap, parseWarps, same, sheetOf, turnOf, turned } from './model.ts';
 import { ACTIONS, CHECKS, TRIGGERS, allSteps, findCard, needsCode, problems, questRewards, type ArgType } from './blueprints.ts';
 import { keyFor, languageFiles, visitEntry } from './translate.ts';
 import { publicProps } from './terrain.ts';
@@ -171,7 +171,7 @@ export function diffMap(old: MapDoc, now: MapDoc): { overlay: MapDoc | null; rem
     const o = old.layers.find(x => x.id === l.id), out: Layer = { id: l.id, visible: true, cells: new Array(l.cells.length).fill(0), anim: {}, props: {} };
     let any = false;
     l.cells.forEach((c, i) => {
-      if (c === (o?.cells[i] ?? 0) && same(l.anim[i], o?.anim[i]) && same(publicProps(l.props[i]), o?.props[i] ?? {})) return;
+      if (c === (o?.cells[i] ?? 0) && same(l.anim[i], o?.anim[i]) && same(publicProps(l.props[i]), publicProps(o?.props[i])) && turnOf(l.props[i]) === turnOf(o?.props[i])) return;
       if (!c) { removed.push({ Layer: l.id, Position: { X: i % now.w, Y: Math.floor(i / now.w) }, Remove: 'true' }); return; }
       const s = sheetOf(now, c);
       if (s && isPrivate(s.image)) {
@@ -179,7 +179,7 @@ export function diffMap(old: MapDoc, now: MapDoc): { overlay: MapDoc | null; rem
       }
       out.cells[i] = c; any = true;
       if (l.anim[i]) out.anim[i] = l.anim[i];
-      if (l.props[i]) out.props[i] = publicProps(l.props[i]);
+      if (l.props[i]) out.props[i] = { ...publicProps(l.props[i]), ...turned(turnOf(l.props[i])) };
     });
     if (any) layers.push(out);
   }

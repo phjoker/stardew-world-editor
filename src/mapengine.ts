@@ -1,6 +1,6 @@
 // Draws a map and applies edits to it. Tools live in WorldView; this file knows nothing about the UI around it.
 import type { Anim, Layer, MapDoc, Props, Sheet, Stamp, StampCell } from '../shared/model.ts';
-import { sheetOf } from '../shared/model.ts';
+import { sheetOf, turnOf } from '../shared/model.ts';
 import { S, getImage, imageVersion, markMap, newCanvas, record, seasonal } from './store.ts';
 
 export const T = 16;
@@ -114,14 +114,15 @@ export function stampEdits(d: MapDoc, s: Stamp, x: number, y: number, layer?: st
 
 // --- drawing ---
 let dirtyCells: Cell[] = [], redraw: () => void = () => {};
-export function drawCell(g: CanvasRenderingContext2D, image: string, idx: number, x: number, y: number, size = T) {
+export function drawCell(g: CanvasRenderingContext2D, image: string, idx: number, x: number, y: number, size = T, turn = 0) {
   const src = getImage(seasonal(image)); if (!src) return;
-  const cols = Math.floor(src.width / T); g.drawImage(src, (idx % cols) * T, Math.floor(idx / cols) * T, T, T, x, y, size, size);
+  const cols = Math.floor(src.width / T); if (turn) { const m = turn & 1 ? -1 : 1, u = turn & 2 ? -1 : 1, h = size / 2; g.save(); g.translate(x + h, y + h); if (turn & 4) g.transform(0, u, m, 0, 0, 0); else g.scale(m, u); drawCell(g, image, idx, -h, -h, size); g.restore(); return; }
+  g.drawImage(src, (idx % cols) * T, Math.floor(idx / cols) * T, T, T, x, y, size, size);
 }
 export function drawStamp(g: CanvasRenderingContext2D, s: Stamp, size: number, ox = 0, oy = 0) {
   for (const l of s.layers) l.cells.forEach((c, i) => {
     if (!c) return; const x = ox + (i % s.w) * size, y = oy + Math.floor(i / s.w) * size;
-    if (l.id === 'Paths') drawThing(g, c.idx, c.props, x, y, size); else drawCell(g, c.img, c.idx, x, y, size);
+    if (l.id === 'Paths') drawThing(g, c.idx, c.props, x, y, size); else drawCell(g, c.img, c.idx, x, y, size, turnOf(c.props));
   });
 }
 export function drawThing(g: CanvasRenderingContext2D, index: number, props: Props | undefined, x: number, y: number, size: number) {
@@ -139,7 +140,7 @@ export class Renderer {
     let c = this.layers.get(l.id); if (!c) this.layers.set(l.id, c = newCanvas(d.w * T, d.h * T));
     const g = c.getContext('2d')!, x = (at % d.w) * T, y = Math.floor(at / d.w) * T, gid = l.cells[at];
     g.clearRect(x, y, T, T);
-    const s = gid && sheetOf(d, gid); if (s) drawCell(g, s.image, gid - s.first, x, y);
+    const s = gid && sheetOf(d, gid); if (s) drawCell(g, s.image, gid - s.first, x, y, T, turnOf(l.props[at]));
   }
   draw(g: CanvasRenderingContext2D, d: MapDoc, view: { x: number; y: number; zoom: number }, hidden: Set<string>, active: string | null) {
     if (this.seen.doc !== d || this.seen.images !== imageVersion || this.seen.season !== S.season) {

@@ -123,7 +123,7 @@ The [website](https://phjoker.github.io/stardew-world-editor/#ideas) has picture
 
 ### Every tool
 
-1. **World**: choose New area, or open any map in the game. Paint terrain (paths, raised ground, water, fences) and the edges join up by themselves. Place scenery, any item or machine, enemies and people. Use Exit to connect two places.
+1. **World**: choose New area, or open any map in the game. Paint terrain (paths, raised ground, water, fences) and the edges join up by themselves. Place scenery, any item or machine, enemies and people. Use Exit to connect two places. Maps made in [Tiled](https://www.mapeditor.org) work too: **Open a Tiled map** brings one in (.tmx), and **Save for Tiled** gives you any map with its pictures, to change there and open again.
 2. **Items and data**: change prices, seasons, drops and shop stock, or add your own items, crops, fish, animals, weapons, machines, furniture, hats, boots, shirts, recipes, letters, shops, buildings and enemies. A new one starts as a copy of something in the game.
 3. **People**: dialogue, daily routines, gifts and looks.
 4. **Quests**: what the player has to do, how it starts, and the rewards.

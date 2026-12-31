@@ -158,6 +158,10 @@ export function freeTexture(base: string) { const has = new Set([...Object.keys(
 /** Whether this mod already has something with that ID, whatever its capital letters. */
 export const idTaken = (asset: string, id: string) => keys(asset).some(k => k.toLowerCase() === id.toLowerCase());
 export const textureSize = (asset: string) => S.project?.textures[asset] ?? S.index.textures[asset];
+const imageUrl = (asset: string) => S.project?.textures[asset] ? `/api/projects/${S.project.id}/textures/${encodeURIComponent(asset)}` : lib(`textures/${asset.split('/').map(encodeURIComponent).join('/')}.png`);
+export const readImage = (url: string) => new Promise<HTMLCanvasElement>((ok, no) => { const i = new Image(); i.onload = () => { const c = newCanvas(i.width, i.height); c.getContext('2d', { willReadFrequently: true })!.drawImage(i, 0, 0); ok(c); }; i.onerror = () => no(new Error('That picture could not be opened.')); i.src = url; });
+/** The picture itself, waiting for it if it isn't here yet. `original` gives the game's own, even when the mod changes it. */
+export const wholeImage = async (asset: string, original = false) => original ? readImage(lib(`textures/${asset.split('/').map(encodeURIComponent).join('/')}.png`)) : getImage(asset) ?? readImage(imageUrl(asset));
 export function getImage(assetName: string): HTMLCanvasElement | null {
   const asset = norm(assetName), hit = images.get(asset);
   if (!hit && asset.includes('#')) { // "picture#colour" is the picture tinted that colour
@@ -170,7 +174,7 @@ export function getImage(assetName: string): HTMLCanvasElement | null {
   const img = new Image();
   img.onload = () => { if (images.get(asset) !== 'loading') return; const c = newCanvas(img.width, img.height); c.getContext('2d', { willReadFrequently: true })!.drawImage(img, 0, 0); images.set(asset, c); failed.delete(asset); imageVersion++; notifySoon(); };
   img.onerror = () => { if (images.get(asset) !== 'loading') return; images.set(asset, 'missing'); const n = failed.get(asset) ?? 0; failed.set(asset, n + 1); window.setTimeout(() => { if (images.get(asset) === 'missing') { images.delete(asset); imageVersion++; notifySoon(); } }, pause(n)); };
-  img.src = S.project?.textures[asset] ? `/api/projects/${S.project.id}/textures/${encodeURIComponent(asset)}` : lib(`textures/${asset.split('/').map(encodeURIComponent).join('/')}.png`);
+  img.src = imageUrl(asset);
   return null;
 }
 /** The same tileset as it looks in another season. */
